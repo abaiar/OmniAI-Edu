@@ -1,49 +1,49 @@
 <template>
   <div class="login-page">
     <div class="login-box">
-      <!-- ===== 登录模式 ===== -->
-      <template v-if="mode === 'login'">
-        <h1 class="login-title">微信号/QQ号/邮箱登录</h1>
+<!-- ===== 登录模式 ===== -->
+<template v-if="mode === 'login'">
+  <h1 class="login-title">微信号/QQ号/邮箱登录</h1>
 
-        <form @submit.prevent="handleSubmit" class="login-form" novalidate>
-          <div class="form-row">
-            <label for="account">帐号</label>
-            <input
-              id="account"
-              v-model="form.username"
-              type="text"
-              placeholder="微信号/QQ号/邮箱"
-              autocomplete="username"
-              spellcheck="false"
-            >
-          </div>
+  <form @submit.prevent="handleSubmit" class="login-form" novalidate>
+    <div class="form-row">
+      <label for="account">帐号</label>
+      <input
+        id="account"
+        v-model="form.username"
+        type="text"
+        placeholder="微信号/QQ号/邮箱"
+        autocomplete="username"
+        spellcheck="false"
+      >
+    </div>
 
-          <div class="form-row">
-            <label for="password">密码</label>
-            <input
-              id="password"
-              v-model="form.password"
-              type="password"
-              placeholder="请填写密码"
-              autocomplete="current-password"
-            >
-          </div>
+    <div class="form-row">
+      <label for="password">密码</label>
+      <input
+        id="password"
+        v-model="form.password"
+        type="password"
+        placeholder="请填写密码"
+        autocomplete="current-password"
+      >
+    </div>
 
-          <p v-if="errorMessage" class="error-msg">{{ errorMessage }}</p>
+    <p v-if="errorMessage" class="error-msg">{{ errorMessage }}</p >
 
-          <button type="submit" class="btn-primary" :disabled="isLoading">
-            {{ isLoading ? '登录中...' : '登录' }}
-          </button>
-        </form>
+    <button type="submit" class="btn-primary" :disabled="isLoading">
+      {{ isLoading ? '登录中...' : '登录' }}
+    </button>
+  </form>
 
-        <div class="bottom-links">
-          <a class="link-left" @click="mode = 'reset'" href="javascript:void(0)">忘记密码？</a>
-        </div>
+  <div class="bottom-links">
+    <a class="link-left" @click="mode = 'reset'" href=" ">忘记密码？</a >
+  </div>
 
-        <p class="register-row">
-          还没有账号？<router-link to="/auth">去注册</router-link>
-        </p>
-      </template>
+  <p class="register-row">
+    还没有账号？<router-link to="/auth">去注册</router-link>
+  </p >
+</template>
 
       <!-- ===== 忘记密码模式 ===== -->
       <template v-else>
@@ -127,7 +127,10 @@ const mode = ref('login') // login | reset
 
 const form = reactive({
   username: '',
-  password: ''
+  password: '',
+  confirmPassword: '',
+  class_name: '',
+  student_id: ''
 })
 
 const resetForm = reactive({
@@ -150,27 +153,32 @@ const handleSubmit = async () => {
   }
 
   isLoading.value = true
+
   try {
-    const res = await fetch('/api/auth/login', {
+    const res = await fetch('http://localhost:5000/login', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json'
+      },
       body: JSON.stringify({
-        method: 'password',
-        account: form.username.trim(),
+        username: form.username.trim(),
         password: form.password
       })
     })
+    
     const data = await res.json()
-    if (data.code === 200) {
-      userStore.login(data.data)
-      localStorage.setItem('user_id', data.data._id)
-      localStorage.setItem('username', data.data.username)
+    
+    if (data.success) {
+      userStore.login(data.user)
+      localStorage.setItem('user_id', data.user.username)
+      localStorage.setItem('username', data.user.username)
       const redirect = router.currentRoute.value.query.redirect || '/'
       router.push(redirect)
     } else {
       errorMessage.value = data.message || '登录失败'
     }
   } catch (error) {
+    console.error('登录报错:', error)
     errorMessage.value = '网络连接错误，请检查后端服务是否启动'
   } finally {
     isLoading.value = false

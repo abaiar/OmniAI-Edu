@@ -1,19 +1,13 @@
 <template>
-  <div class="auth-page">
-    <!-- Toast 通知 -->
-    <transition name="toast-slide">
-      <div v-if="toast.show" class="toast" :class="toast.type" @click="toast.show = false">
-        {{ toast.msg }}
-      </div>
-    </transition>
+  <div class="auth-container">
+    <div class="auth-box">
+      <h2>注册账号</h2>
+      <p class="subtitle">完成注册后即可使用教师助手全部功能</p >
 
-    <div class="glass-card auth-box">
-      <h1 class="auth-title">注册账号</h1>
-      <p class="auth-sub">完成注册后即可使用教师助手全部功能</p>
-
-      <div class="tab-bar">
-        <button :class="{ active: tab === 'code' }" @click="tab='code'">验证码注册</button>
-        <button :class="{ active: tab === 'password' }" @click="tab='password'">密码注册</button>
+      <!-- 切换Tab -->
+      <div class="tab-switch">
+        <div :class="['tab-btn', { active: tab === 'code' }]" @click="tab = 'code'">验证码注册</div>
+        <div :class="['tab-btn', { active: tab === 'password' }]" @click="tab = 'password'">密码注册</div>
       </div>
 
       <!-- ===== 验证码注册 ===== -->
@@ -36,6 +30,12 @@
         <input v-model="form.password" type="password" class="glass-input" placeholder="设置登录密码（至少 6 位）" required minlength="6" />
         <input v-model="form.confirm" type="password" class="glass-input" placeholder="再次输入密码" required minlength="6" />
 
+        <!-- 班级和学号并排显示 -->
+        <div style="display: flex; gap: 10px; width: 100%;">
+          <input v-model="form.class_name" class="glass-input" placeholder="班级" required style="flex: 1;" />
+          <input v-model="form.student_id" class="glass-input" placeholder="学号" required style="flex: 1;" />
+        </div>
+
         <button type="submit" class="btn-primary" :disabled="submitting">
           {{ submitting ? '注册中...' : '注册并登录' }}
         </button>
@@ -47,6 +47,12 @@
         <input v-model="form.password" type="password" class="glass-input" placeholder="密码（至少 6 位）" required minlength="6" />
         <input v-model="form.confirm" type="password" class="glass-input" placeholder="再次输入密码" required minlength="6" />
 
+        <!-- 班级和学号并排显示 -->
+        <div style="display: flex; gap: 10px; width: 100%;">
+          <input v-model="form.class_name" class="glass-input" placeholder="班级" required style="flex: 1;" />
+          <input v-model="form.student_id" class="glass-input" placeholder="学号" required style="flex: 1;" />
+        </div>
+
         <button type="submit" class="btn-primary" :disabled="submitting">
           {{ submitting ? '注册中...' : '注册并登录' }}
         </button>
@@ -54,7 +60,7 @@
 
       <p class="switch-link">
         已有账号？<router-link to="/login">去登录</router-link>
-      </p>
+      </p >
     </div>
   </div>
 </template>
@@ -75,7 +81,9 @@ export default {
         phone: '',
         email: '',
         account: '',
-        code: ''
+        code: '',
+        class_name: '',
+        student_id: ''
       },
       codeSending: false,
       countdown: 60,
@@ -92,7 +100,7 @@ export default {
       this.toast = { show: true, msg, type, timer: setTimeout(() => { this.toast.show = false }, 3500) }
     },
     resetForm() {
-      this.form = { username: '', password: '', confirm: '', phone: '', email: '', account: '', code: '' }
+      this.form = { username: '', password: '', confirm: '', phone: '', email: '', account: '', code: '', class_name: '', student_id: '' }
       this.codeHint = ''
     },
     handleAuthSuccess(userData, tip) {
@@ -116,7 +124,6 @@ export default {
       }, 1000)
       return t
     },
-    /* ====== 发送验证码 ====== */
     async sendCode() {
       if (!this.form.account) return this.showToast('请输入QQ号/微信号/邮箱/手机号', 'error')
       this.codeSending = true
@@ -142,9 +149,8 @@ export default {
         this.codeSending = false
       }
     },
-    /* ====== 验证码注册 ====== */
     async handleCodeRegister() {
-      const { account, code, password, confirm } = this.form
+      const { account, code, password, confirm, class_name, student_id } = this.form
       if (!account || !code || !password) return this.showToast('请完整填写信息', 'error')
       if (password !== confirm) return this.showToast('两次输入的密码不一致', 'error')
 
@@ -153,7 +159,7 @@ export default {
         const res = await fetch(`${AUTH_BASE}/register`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ method: 'code', account, code, password })
+          body: JSON.stringify({ method: 'code', account, code, password, class_name, student_id })
         })
         const data = await res.json()
         if (data.code === 200) {
@@ -167,9 +173,8 @@ export default {
         this.submitting = false
       }
     },
-    /* ====== 密码注册 ====== */
     async handlePasswordRegister() {
-      const { username, password, confirm } = this.form
+      const { username, password, confirm, class_name, student_id } = this.form
       if (!username || !password) return this.showToast('请填写用户名和密码', 'error')
       if (password.length < 6) return this.showToast('密码至少 6 位', 'error')
       if (password !== confirm) return this.showToast('两次输入的密码不一致', 'error')
@@ -182,7 +187,9 @@ export default {
           body: JSON.stringify({
             method: 'password',
             username,
-            password
+            password,
+            class_name,
+            student_id
           })
         })
         const data = await res.json()
@@ -216,7 +223,7 @@ export default {
 </script>
 
 <style scoped>
-.auth-page {
+.auth-container {
   min-height: 100vh;
   width: 100%;
   display: flex;
@@ -229,8 +236,10 @@ export default {
   box-sizing: border-box;
 }
 
-/* ===== 玻璃拟态卡片 ===== */
-.glass-card {
+.auth-box {
+  padding: 32px 30px 28px;
+  width: 420px;
+  max-width: 100%;
   background: rgba(255, 255, 255, 0.95);
   backdrop-filter: blur(12px) saturate(1.2);
   -webkit-backdrop-filter: blur(12px) saturate(1.2);
@@ -239,30 +248,16 @@ export default {
   border-radius: 14px;
 }
 
-.auth-box {
-  padding: 32px 30px 28px;
-  width: 420px;
-  max-width: 100%;
-}
-
-/* ===== 标题 ===== */
-.auth-title {
-  text-align: center;
-  font-size: 22px;
-  font-weight: 700;
+h2 {
   color: #1f1f1f;
-  margin: 0 0 4px;
+  margin-bottom: 8px;
 }
 
-.auth-sub {
-  text-align: center;
-  font-size: 13px;
-  color: #888;
-  margin: 0 0 22px;
+.subtitle {
+  color: #555555;
 }
 
-/* ===== Tab 切换 ===== */
-.tab-bar {
+.tab-switch {
   display: flex;
   gap: 6px;
   margin-bottom: 18px;
@@ -271,11 +266,10 @@ export default {
   padding: 4px;
 }
 
-.tab-bar button {
+.tab-btn {
   flex: 1;
   padding: 8px;
-  border: none;
-  background: transparent;
+  text-align: center;
   color: #5a5a5a;
   border-radius: 7px;
   cursor: pointer;
@@ -284,13 +278,12 @@ export default {
   transition: all 0.25s;
 }
 
-.tab-bar button.active {
+.tab-btn.active {
   background: linear-gradient(135deg, #5b8def, #6f7cff);
   color: #fff;
   box-shadow: 0 2px 8px rgba(91, 141, 239, 0.3);
 }
 
-/* ===== 输入框 ===== */
 .glass-input {
   width: 100%;
   padding: 11px 14px;
@@ -315,7 +308,6 @@ export default {
   background: #fff;
 }
 
-/* ===== 验证码行 ===== */
 .code-row {
   display: flex;
   gap: 8px;
@@ -349,7 +341,6 @@ export default {
   cursor: not-allowed;
 }
 
-/* ===== 验证码提示框 ===== */
 .code-hint-box {
   display: flex;
   align-items: center;
@@ -379,7 +370,6 @@ export default {
   font-size: 12px;
 }
 
-/* ===== 按钮 ===== */
 .btn-primary {
   width: 100%;
   padding: 12px;
@@ -408,7 +398,6 @@ export default {
   cursor: not-allowed;
 }
 
-/* ===== 切换链接 ===== */
 .switch-link {
   text-align: center;
   margin-top: 18px;
@@ -426,54 +415,9 @@ export default {
   text-decoration: underline;
 }
 
-/* ===== Toast ===== */
-.toast {
-  position: fixed;
-  top: 24px;
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 12px 24px;
-  border-radius: 8px;
-  font-size: 14px;
-  font-weight: 500;
-  z-index: 9999;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.18);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.toast.success {
-  background: #07c160;
-  color: #fff;
-}
-
-.toast.error {
-  background: #e53935;
-  color: #fff;
-}
-
-.toast.info {
-  background: #5b8def;
-  color: #fff;
-}
-
-/* ===== 过渡动画 ===== */
-.toast-slide-enter-active, .toast-slide-leave-active {
-  transition: all 0.3s ease;
-}
-
-.toast-slide-enter-from, .toast-slide-leave-to {
-  opacity: 0;
-  transform: translateX(-50%) translateY(-12px);
-}
-
-/* ===== 移动端 ===== */
 @media (max-width: 480px) {
   .auth-box {
     padding: 24px 20px;
-  }
-  .auth-title {
-    font-size: 20px;
   }
 }
 </style>

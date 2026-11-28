@@ -18,6 +18,49 @@ USERS = {
     }
 }
 
+@app.route('/register', methods=['POST'])
+def register():
+    username = request.form.get('username')
+    password = request.form.get('password')
+
+    if not username or not password:
+        return jsonify({"success": False, "message": "用户名和密码不能为空"}), 400
+
+    if MONGODB_AVAILABLE:
+        if users_collection.find_one({"username": username}):
+            return jsonify({"success": False, "message": "该用户名已被注册"}), 409
+
+        hashed_password = generate_password_hash(password)
+        class_name = request.form.get('class_name', '')
+        student_id = request.form.get('student_id', '')
+        new_user = {
+            "username": username,
+            "password": hashed_password,
+            "role": "teacher",
+            "class_name": class_name,
+            "student_id": student_id,
+            "created_at": datetime.datetime.utcnow()
+        }
+
+        try:
+            users_collection.insert_one(new_user)
+            return jsonify({"success": True, "message": "注册成功，请登录"}), 201
+        except Exception as e:
+            print(f"注册错误: {e}")
+            return jsonify({"success": False, "message": "注册失败，请稍后重试"}), 500
+    else:
+        if username in memory_users:
+            return jsonify({"success": False, "message": "该用户名已被注册"}), 409
+        
+        memory_users[username] = {
+            "username": username,
+            "password": generate_password_hash(password),
+            "role": "teacher",
+            "class_name": class_name,
+            "student_id": student_id
+        }
+        return jsonify({"success": True, "message": "注册成功，请登录（内存模式）"}), 201
+
 @app.route('/login', methods=['POST'])
 def login():
     try:
