@@ -33,7 +33,7 @@
       "enabled": false
     },
     "qwen": {
-      "apiKey": "sk-e970b82e9c064d7f822ddc9e5618b13e",
+      "apiKey": "",
       "baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1",
       "models": [
         "qwen-plus",
@@ -122,7 +122,7 @@
       "enabled": true
     },
     "qwen-tts": {
-      "apiKey": "sk-e970b82e9c064d7f822ddc9e5618b13e",
+      "apiKey": "",
       "baseUrl": "https://dashscope.aliyuncs.com/api/v1",
       "models": [
         "qwen3-tts-flash",
@@ -163,7 +163,7 @@
       "enabled": true
     },
     "qwen-asr": {
-      "apiKey": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "apiKey": "",
       "baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1",
       "models": [],
       "enabled": true
@@ -203,7 +203,7 @@
       "enabled": true
     },
     "qwen-image": {
-      "apiKey": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "apiKey": "",
       "baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1",
       "models": [],
       "enabled": true

@@ -1,8 +1,8 @@
 const API_CONFIG = {
   LOGIN_SERVICE: {
     BASE_URL: '',
-    LOGIN: '/login',
-    REGISTER: '/register'
+    LOGIN: '/api/auth/login',
+    REGISTER: '/api/auth/register'
   },
   PAPER_MARKING_SERVICE: {
     BASE_URL: '',
@@ -102,7 +102,6 @@ const API_CONFIG = {
       TEST_CONNECTION: '/api/test-connection',
       CHECK_MODEL: '/api/check-model',
       OPENMAIC_PROVIDERS: '/api/openmaic/providers',
-      OPENMAIC_RESOLVE_KEY: '/api/openmaic/resolve-key',
       OPENMAIC_RESOLVE_BASE_URL: '/api/openmaic/resolve-base-url'
     }
   },
@@ -131,7 +130,8 @@ export function getApiUrl(service, endpoint) {
     console.error(`Unknown service: ${service}`)
     return ''
   }
-  return `${serviceConfig.BASE_URL}${serviceConfig.ENDPOINTS ? serviceConfig.ENDPOINTS[endpoint] : endpoint}`
+  const path = serviceConfig.ENDPOINTS?.[endpoint] || serviceConfig[endpoint] || endpoint
+  return `${serviceConfig.BASE_URL}${path}`
 }
 
 export function getServiceUrl(serviceName) {

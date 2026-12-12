@@ -81,7 +81,7 @@
           <span class="gradientText">AI通识一站式实践平台</span>
         </div>
         <div class="header-actions">
-          <router-link to="/api-management" class="api-mgmt-btn" title="API管理">
+          <router-link v-if="isAdmin" to="/api-management" class="api-mgmt-btn" title="API管理">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
             </svg>
@@ -167,11 +167,7 @@
           智慧课堂
         </div>
         <div class="projectList">
-          <a 
-            class="projectItem ai-course-item" 
-            @click.prevent="navigateToOpenMAIC"
-            href="http://10.10.12.47:5006"
-          >
+          <a class="projectItem ai-course-item" :href="classroomUrl">
             <img src="../../static/img/logo-openmaic.png" alt="OpenMAIC" class="ai-course-logo">
           </a>
         </div>
@@ -226,7 +222,7 @@
             </div>
             <div class="module-content">
               <h1>动手做</h1>
-              <p>亲自实践AI项目，提升动手能力</p>
+              <p>手写数字、图像配准、多视图聚类与三维重建</p>
             </div>
           </div>
           
@@ -261,16 +257,21 @@ import { useUserStore } from '../store/user'
 import axios from 'axios'
 
 const API_BASE = ''
+const classroomOrigin = new URL(window.location.origin)
+classroomOrigin.port = '5006'
+const CLASSROOM_URL = import.meta.env.VITE_OPENMAIC_URL || classroomOrigin.href
 
 export default {
   name: 'Index',
   data() {
     return {
+      classroomUrl: CLASSROOM_URL,
       unreadCount: 0,
       unreadTimer: null
     }
   },
   computed: {
+    isAdmin() { return useUserStore().user?.role === 'admin' },
     myUsername() {
       const userStore = useUserStore()
       return userStore.user?.username || localStorage.getItem('username') || ''
@@ -321,20 +322,11 @@ export default {
       try { localStorage.setItem('theme', newTheme) } catch (e) {}
       this.syncThemeToBackend(newTheme);
     },
-    handleLogout() {
+    async handleLogout() {
       if (confirm('确定要退出登录吗？')) {
         const userStore = useUserStore()
-        userStore.logout()
+        try { await userStore.logout() } catch { window.alert('退出失败，请检查网络后重试。'); return }
         this.$router.push('/login')
-      }
-    },
-    navigateToOpenMAIC() {
-      const targetUrl = 'http://10.10.12.47:5006'
-      try {
-        window.location.href = targetUrl
-      } catch (error) {
-        console.error('导航到OpenMAIC服务失败:', error)
-        window.location.href = targetUrl
       }
     },
     navigateToModule(moduleType) {

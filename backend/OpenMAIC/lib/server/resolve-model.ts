@@ -50,7 +50,9 @@ export async function resolveModel(params: {
     }
   }
 
-  const apiKey = resolveApiKey(providerId, params.apiKey || '');
+  const serverBaseUrl = resolveBaseUrl(providerId);
+  const useServerKey = !clientBaseUrl || clientBaseUrl === serverBaseUrl;
+  const apiKey = useServerKey ? resolveApiKey(providerId, params.apiKey) : params.apiKey || '';
   const baseUrl = clientBaseUrl ? clientBaseUrl : resolveBaseUrl(providerId, params.baseUrl);
   const proxy = resolveProxy(providerId);
   const { model, modelInfo } = getModel({

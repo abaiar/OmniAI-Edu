@@ -58,12 +58,19 @@ const routes = [
     path: '/api-management',
     name: 'ApiManagement',
     component: ApiManagement,
-    meta: { requiresAuth: true }
+    meta: { requiresAuth: true, admin: true }
   },
   {
     path: '/practice',
     name: 'PracticePage',
     component: PracticePage,
+    meta: { requiresAuth: true }
+  },
+  {
+    path: '/practice/lab/:experiment(registration|clustering|reconstruction)',
+    name: 'VisionExperiment',
+    component: () => import('../components/experiments/ExperimentPage.vue'),
+    props: true,
     meta: { requiresAuth: true }
   },
   {
@@ -121,7 +128,13 @@ const routes = [
 
 const router = createRouter({
   history: createWebHistory(),
-  routes
+  routes,
+  scrollBehavior(to, from, savedPosition) {
+    const fromPractice = to.name === 'DigitRecognizer' && to.query.from === 'practice'
+    if (to.name === 'PracticePage' || to.name === 'VisionExperiment' || fromPractice) {
+      return savedPosition || { top: 0, left: 0 }
+    }
+  }
 })
 
 router.beforeEach((to, from, next) => {
@@ -133,6 +146,8 @@ router.beforeEach((to, from, next) => {
         path: '/login',
         query: { redirect: to.fullPath }
       })
+    } else if (to.meta.admin && userStore.user?.role !== 'admin') {
+      next('/')
     } else {
       next()
     }

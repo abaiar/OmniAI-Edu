@@ -122,11 +122,11 @@
 </template>
 
 <script>
+import { useUserStore } from '../store/user'
 import { Marked } from 'marked'
 import hljs from 'highlight.js'
 import katex from 'katex'
 
-const STORAGE_KEY = 'agent_chat_history'
 const MAX_HISTORY = 50
 
 const TOOL_NAME_MAP = {
@@ -142,7 +142,7 @@ function renderKatex(latex, displayMode) {
     return katex.renderToString(latex, {
       displayMode,
       throwOnError: false,
-      trust: true,
+      trust: false,
       strict: false
     })
   } catch {
@@ -174,8 +174,29 @@ function postprocessMath(html) {
   return html
 }
 
+function escapeHtml(text) {
+  return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+}
+
+function webLink(href) {
+  try {
+    const url = new URL(href, window.location.origin)
+    return ['https:', 'http:'].includes(url.protocol) ? escapeHtml(url.href) : ''
+  } catch { return '' }
+}
+
 const marked = new Marked({
   renderer: {
+    html({ text }) { return escapeHtml(text) },
+    link({ href, tokens }) {
+      const url = webLink(href)
+      const label = this.parser.parseInline(tokens)
+      return url ? `<a href="${url}" rel="noreferrer">${label}</a>` : label
+    },
+    image({ href, text }) {
+      const url = webLink(href)
+      return url ? `<img src="${url}" alt="${escapeHtml(text)}" referrerpolicy="no-referrer">` : escapeHtml(text)
+    },
     code({ text, lang }) {
       const isMermaid = lang === 'mermaid'
       if (isMermaid) {
@@ -199,6 +220,8 @@ const marked = new Marked({
 
 export default {
   name: 'FloatingAgent',
+  props: { accountId: { type: String, required: true } },
+  computed: { storageKey() { return `agent_chat_history:${this.accountId}` } },
   data() {
     return {
       isOpen: false,
@@ -250,21 +273,22 @@ export default {
     },
     loadHistory() {
       try {
-        const saved = localStorage.getItem(STORAGE_KEY)
+        const saved = sessionStorage.getItem(this.storageKey)
         if (saved) this.messages = JSON.parse(saved)
       } catch (e) {
         this.messages = []
       }
     },
     saveHistory() {
+      if (useUserStore().user?._id !== this.accountId) return
       try {
         const toSave = this.messages.slice(-MAX_HISTORY)
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave))
+        sessionStorage.setItem(this.storageKey, JSON.stringify(toSave))
       } catch (e) {}
     },
     clearHistory() {
       this.messages = []
-      localStorage.removeItem(STORAGE_KEY)
+      sessionStorage.removeItem(this.storageKey)
     },
     sendSuggestion(text) {
       this.inputText = text
@@ -295,7 +319,9 @@ export default {
         })
 
         if (!response.ok) {
-          throw new Error(`HTTP ${response.status}`)
+          const error = await response.json().catch(() => ({}))
+          this.messages.push({ role: 'assistant', content: error.message || '助教服务暂不可用，请稍后重试。' })
+          return
         }
 
         const reader = response.body.getReader()

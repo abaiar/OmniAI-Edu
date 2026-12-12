@@ -1,0 +1,8 @@
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc
+*_debug_codes.log
+backend/API_management/theme_state.json
+backend/OpenMAIC/.next/

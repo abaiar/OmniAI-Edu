@@ -8,8 +8,16 @@ import threading
 import time
 from bson import ObjectId
 
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from session_auth import guard_service
+from flask import g
+
 app = Flask(__name__)
 CORS(app, resources={r"/*": {"origins": "*"}})
+
+guard_service(app, public={"health"}, admin={"refresh_leaderboard"})
 
 MONGODB_AVAILABLE = False
 db = None
@@ -20,9 +28,9 @@ leaderboard_col = None
 
 try:
     from pymongo import MongoClient
-    client = MongoClient('mongodb://localhost:27017/', serverSelectionTimeoutMS=2000)
+    client = MongoClient(os.getenv('MONGO_URI', 'mongodb://localhost:27017/'), serverSelectionTimeoutMS=2000)
     client.admin.command('ping')
-    db = client['teacher_assistant']
+    db = client[os.getenv('OMNI_PRACTICE_DB', 'teacher_assistant')]
     practice_records_col = db['practice_records']
     wrong_questions_col = db['wrong_questions']
     user_stats_col = db['user_stats']
@@ -42,7 +50,9 @@ memory_wrong_questions = []
 memory_user_stats = {}
 memory_leaderboard = []
 
-DASHSCOPE_API_KEY = os.environ.get('DASHSCOPE_API_KEY', 'sk-e970b82e9c064d7f822ddc9e5618b13e')
+from dotenv import load_dotenv
+load_dotenv(os.getenv("OMNI_PROVIDER_ENV", Path(__file__).resolve().parents[1] / ".env.providers"), override=True)
+DASHSCOPE_API_KEY = os.getenv('DASHSCOPE_API_KEY', '')
 DASHSCOPE_BASE_URL = os.environ.get('DASHSCOPE_BASE_URL', 'https://dashscope.aliyuncs.com/compatible-mode/v1')
 MODEL_NAME = os.environ.get('ALI_MODEL_NAME', 'qwen-plus')
 
@@ -52,6 +62,8 @@ llm = None
 try:
     from langchain_openai import ChatOpenAI
     from langchain_core.messages import SystemMessage, HumanMessage
+    if not DASHSCOPE_API_KEY:
+        raise ValueError("未配置练习模型密钥")
     llm = ChatOpenAI(
         model=MODEL_NAME,
         api_key=DASHSCOPE_API_KEY,
@@ -63,7 +75,7 @@ try:
     LANGCHAIN_AVAILABLE = True
     print("✅ LangChain + 通义千问 初始化成功")
 except Exception as e:
-    print(f"⚠️ LangChain 初始化失败: {e}")
+    print(f"LangChain 初始化失败 ({type(e).__name__})")
     print("📝 AI功能将使用降级模式")
 
 
@@ -130,14 +142,6 @@ def generate_quiz_fallback(topic, question_type, difficulty, count):
     for i in range(min(count, len(diff_templates))):
         item = diff_templates[i].copy()
         item["id"] = f"fallback_{question_type}_{difficulty}_{i}"
-        item["type"] = question_type
-        item["difficulty"] = difficulty
-        item["topic"] = topic
-        result.append(item)
-    while len(result) < count:
-        idx = len(result) % max(len(diff_templates), 1)
-        item = diff_templates[idx].copy() if diff_templates else {"question": "请描述人工智能的基本概念。", "answer": "人工智能是计算机科学的一个分支，旨在创建能够模拟人类智能行为的系统。"}
-        item["id"] = f"fallback_{question_type}_{difficulty}_{len(result)}"
         item["type"] = question_type
         item["difficulty"] = difficulty
         item["topic"] = topic
@@ -250,7 +254,7 @@ def generate_quiz_with_ai(topic, question_type, difficulty, count):
                 q["type"] = question_type
         return questions[:count]
     except Exception as e:
-        print(f"AI生成题目失败: {e}")
+        print(f"AI生成题目失败 ({type(e).__name__})")
         return generate_quiz_fallback(topic, question_type, difficulty, count)
 
 
@@ -310,7 +314,7 @@ def grade_with_ai(question, user_answer, reference_answer, scoring_criteria):
         result["max_score"] = 10
         return result
     except Exception as e:
-        print(f"AI评分失败: {e}")
+        print(f"AI评分失败 ({type(e).__name__})")
         return {
             "score": 5,
             "max_score": 10,
@@ -374,7 +378,7 @@ def generate_report_with_ai(username, practice_data):
         content = content.strip()
         return json.loads(content)
     except Exception as e:
-        print(f"AI报告生成失败: {e}")
+        print(f"AI报告生成失败 ({type(e).__name__})")
         return {
             "summary": "报告生成暂时不可用",
             "weak_points": [],
@@ -576,6 +580,11 @@ def generate_quiz():
         difficulty = int(data.get('difficulty', 3))
         count = int(data.get('count', 5))
 
+        if difficulty < 1 or difficulty > 5:
+            return jsonify({"success": False, "message": "难度级别需在1-5之间"}), 400
+        if count < 1 or count > 20:
+            return jsonify({"success": False, "message": "题目数量需在1-20之间"}), 400
+
         if question_type == 'code':
             question_type = 'code_understanding'
 
@@ -600,11 +609,6 @@ def generate_quiz():
                 return jsonify({"success": False, "message": "不支持的题目类型"}), 400
             questions = generate_quiz_with_ai(topic, question_type, difficulty, count)
 
-        if difficulty < 1 or difficulty > 5:
-            return jsonify({"success": False, "message": "难度级别需在1-5之间"}), 400
-        if count < 1 or count > 20:
-            return jsonify({"success": False, "message": "题目数量需在1-20之间"}), 400
-
         return jsonify({
             "success": True,
             "data": {
@@ -612,7 +616,8 @@ def generate_quiz():
                 "topic": topic,
                 "type": question_type,
                 "difficulty": difficulty,
-                "count": len(questions)
+                "count": len(questions),
+                "requested_count": count
             }
         })
     except Exception as e:
@@ -623,7 +628,7 @@ def generate_quiz():
 def submit_answers():
     try:
         data = request.get_json()
-        username = data.get('username', 'anonymous')
+        username = g.user["username"]
         questions = data.get('questions', [])
         answers = data.get('answers', {})
         question_type = data.get('type', 'choice')
@@ -794,7 +799,7 @@ def submit_answers():
 @app.route('/api/practice/history', methods=['GET'])
 def get_practice_history():
     try:
-        username = request.args.get('username', 'anonymous')
+        username = g.user["username"]
         page = int(request.args.get('page', 1))
         page_size = int(request.args.get('page_size', 10))
         skip = (page - 1) * page_size
@@ -836,14 +841,14 @@ def get_practice_detail(record_id):
                 oid = ObjectId(record_id)
             except:
                 oid = record_id
-            record = practice_records_col.find_one({"_id": oid})
+            record = practice_records_col.find_one({"_id": oid, "username": g.user["username"]})
             if record:
                 record["_id"] = str(record["_id"])
                 record["created_at"] = record["created_at"].isoformat() if isinstance(record["created_at"], datetime.datetime) else str(record["created_at"])
         else:
             record = None
             for r in memory_practice_records:
-                if str(r.get("_id", "")) == record_id:
+                if str(r.get("_id", "")) == record_id and r.get("username") == g.user["username"]:
                     record = r
                     break
 
@@ -858,7 +863,7 @@ def get_practice_detail(record_id):
 @app.route('/api/practice/wrong-questions', methods=['GET'])
 def get_wrong_questions():
     try:
-        username = request.args.get('username', 'anonymous')
+        username = g.user["username"]
         category = request.args.get('category', '')
         mastered = request.args.get('mastered', '')
         page = int(request.args.get('page', 1))
@@ -919,7 +924,7 @@ def retry_wrong_question(question_id):
     try:
         data = request.get_json()
         user_answer = data.get('answer', '')
-        username = data.get('username', 'anonymous')
+        username = g.user["username"]
 
         if MONGODB_AVAILABLE:
             try:
@@ -964,7 +969,7 @@ def retry_wrong_question(question_id):
 def export_wrong_questions():
     try:
         data = request.get_json()
-        username = data.get('username', 'anonymous')
+        username = g.user["username"]
         category = data.get('category', '')
 
         query = {"username": username}
@@ -999,7 +1004,7 @@ def export_wrong_questions():
 @app.route('/api/practice/stats', methods=['GET'])
 def get_user_stats():
     try:
-        username = request.args.get('username', 'anonymous')
+        username = g.user["username"]
 
         if MONGODB_AVAILABLE:
             stats = user_stats_col.find_one({"username": username})
@@ -1043,7 +1048,7 @@ def get_user_stats():
 @app.route('/api/practice/radar', methods=['GET'])
 def get_radar_data():
     try:
-        username = request.args.get('username', 'anonymous')
+        username = g.user["username"]
 
         if MONGODB_AVAILABLE:
             stats = user_stats_col.find_one({"username": username})
@@ -1085,7 +1090,7 @@ def get_radar_data():
 @app.route('/api/practice/leaderboard', methods=['GET'])
 def get_leaderboard():
     try:
-        username = request.args.get('username', 'anonymous')
+        username = g.user["username"]
         board_type = request.args.get('type', 'total')
         limit = int(request.args.get('limit', 100))
 
@@ -1230,7 +1235,7 @@ def _agent_tool_query_user_stats(username):
 
 
 def _agent_tool_query_practice_history(username, limit=5):
-    limit = min(int(limit), 20)
+    limit = max(1, min(int(limit), 20))
     if not MONGODB_AVAILABLE:
         user_records = [r for r in memory_practice_records if r["username"] == username]
         records = user_records[:limit]
@@ -1260,7 +1265,7 @@ def _agent_tool_query_leaderboard(board_type="total"):
 
 
 def _agent_tool_query_wrong_questions(username, limit=10):
-    limit = min(int(limit), 20)
+    limit = max(1, min(int(limit), 20))
     if not MONGODB_AVAILABLE:
         filtered = [q for q in memory_wrong_questions if q["username"] == username and not q.get("mastered")]
         questions = filtered[:limit]
@@ -1306,13 +1311,12 @@ AGENT_TOOLS = [
         "type": "function",
         "function": {
             "name": "query_user_stats",
-            "description": "查询指定用户的学习统计数据，包括五维能力值、总分、练习次数、正确率等",
+            "description": "查询当前登录用户的学习统计数据，包括五维能力值、总分、练习次数、正确率等",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "username": {"type": "string", "description": "要查询的用户名"}
                 },
-                "required": ["username"]
+                "required": []
             }
         }
     },
@@ -1320,14 +1324,13 @@ AGENT_TOOLS = [
         "type": "function",
         "function": {
             "name": "query_practice_history",
-            "description": "查询指定用户的练习历史记录，包括每次练习的成绩、正确率、题目类型等",
+            "description": "查询当前登录用户的练习历史记录，包括每次练习的成绩、正确率、题目类型等",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "username": {"type": "string", "description": "要查询的用户名"},
                     "limit": {"type": "integer", "description": "返回记录数量，默认5，最多20", "default": 5}
                 },
-                "required": ["username"]
+                "required": []
             }
         }
     },
@@ -1349,14 +1352,13 @@ AGENT_TOOLS = [
         "type": "function",
         "function": {
             "name": "query_wrong_questions",
-            "description": "查询指定用户未掌握的错题列表",
+            "description": "查询当前登录用户未掌握的错题列表",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "username": {"type": "string", "description": "要查询的用户名"},
                     "limit": {"type": "integer", "description": "返回记录数量，默认10，最多20", "default": 10}
                 },
-                "required": ["username"]
+                "required": []
             }
         }
     },
@@ -1382,19 +1384,19 @@ AGENT_TOOL_MAP = {
 }
 
 
-def _execute_agent_tool(tool_name, tool_args):
+def _execute_agent_tool(tool_name, tool_args, username):
     fn = AGENT_TOOL_MAP.get(tool_name)
     if not fn:
         return json.dumps({"error": f"未知工具: {tool_name}"}, ensure_ascii=False)
     try:
         if tool_name == "query_user_stats":
-            return fn(tool_args.get("username", ""))
+            return fn(username)
         elif tool_name == "query_practice_history":
-            return fn(tool_args.get("username", ""), tool_args.get("limit", 5))
+            return fn(username, tool_args.get("limit", 5))
         elif tool_name == "query_leaderboard":
             return fn(tool_args.get("board_type", "total"))
         elif tool_name == "query_wrong_questions":
-            return fn(tool_args.get("username", ""), tool_args.get("limit", 10))
+            return fn(username, tool_args.get("limit", 10))
         elif tool_name == "query_system_overview":
             return fn()
         return json.dumps({"error": "工具参数错误"}, ensure_ascii=False)
@@ -1416,6 +1418,24 @@ def _build_agent_messages(history, message):
     return messages
 
 
+def model_error(error):
+    status = getattr(error, "status_code", None)
+    if status in (401, 403):
+        return "model_auth", "模型凭证无效或已过期，请联系管理员更新。"
+    if status == 429:
+        return "model_limit", "模型额度不足或请求过于频繁，请稍后重试。"
+    if isinstance(error, (ConnectionError, TimeoutError)) or type(error).__name__ in {
+        "APIConnectionError", "APITimeoutError", "ConnectError", "ReadTimeout"
+    }:
+        return "model_network", "服务器无法连接模型服务，请稍后重试。"
+    return "model_unavailable", "模型服务暂不可用，请联系管理员检查模型设置。"
+
+
+def stream_error(code, message):
+    event = json.dumps({"type": "error", "code": code, "content": message}, ensure_ascii=False)
+    return f"data: {event}\n\ndata: [DONE]\n\n"
+
+
 @app.route('/api/agent/chat/stream', methods=['POST'])
 def agent_chat_stream():
     try:
@@ -1427,21 +1447,12 @@ def agent_chat_stream():
             return jsonify({"success": False, "message": "消息不能为空"}), 400
 
         if not LANGCHAIN_AVAILABLE:
-            if any(kw in message for kw in ['你好', '嗨', 'hi', 'hello', '您好']):
-                reply = AGENT_FALLBACK_REPLIES["greeting"]
-            else:
-                reply = AGENT_FALLBACK_REPLIES["error"]
-
-            def fallback_stream():
-                for char in reply:
-                    yield f"data: {json.dumps({'type': 'content', 'content': char}, ensure_ascii=False)}\n\n"
-                    time.sleep(0.02)
-                yield "data: [DONE]\n\n"
-            return Response(fallback_stream(), mimetype='text/event-stream',
-                          headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
+            return Response(stream_error("model_unconfigured", "助教模型尚未配置，请联系管理员。"),
+                            mimetype="text/event-stream")
 
         from langchain_core.messages import SystemMessage, HumanMessage, AIMessage, ToolMessage
 
+        username = g.user["username"]
         messages = _build_agent_messages(history, message)
         llm_with_tools = llm.bind_tools(AGENT_TOOLS)
 
@@ -1481,7 +1492,7 @@ def agent_chat_stream():
 
                     yield f"data: {json.dumps({'type': 'tool_call', 'tool': tool_name, 'args': tool_args}, ensure_ascii=False)}\n\n"
 
-                    tool_result = _execute_agent_tool(tool_name, tool_args)
+                    tool_result = _execute_agent_tool(tool_name, tool_args, username)
                     messages.append(AIMessage(content=full_content, tool_calls=[{'id': tc_id, 'name': tool_name, 'args': tool_args}]))
                     messages.append(ToolMessage(content=tool_result, tool_call_id=tc_id))
 
@@ -1492,15 +1503,16 @@ def agent_chat_stream():
 
             yield "data: [DONE]\n\n"
 
-        return Response(generate(), mimetype='text/event-stream',
-                       headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
+        def guarded_stream():
+            try:
+                yield from generate()
+            except Exception as exc:
+                yield stream_error(*model_error(exc))
 
-    except Exception as e:
-        def error_stream():
-            yield f"data: {json.dumps({'type': 'error', 'content': f'智能体回复失败: {str(e)}'}, ensure_ascii=False)}\n\n"
-            yield "data: [DONE]\n\n"
-        return Response(error_stream(), mimetype='text/event-stream',
-                       headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
+        return Response(guarded_stream(), mimetype="text/event-stream",
+                        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+    except Exception as exc:
+        return Response(stream_error(*model_error(exc)), mimetype="text/event-stream")
 
 
 @app.route('/api/agent/chat', methods=['POST'])
@@ -1522,6 +1534,7 @@ def agent_chat():
 
         from langchain_core.messages import SystemMessage, HumanMessage, AIMessage, ToolMessage
 
+        username = g.user["username"]
         messages = _build_agent_messages(history, message)
         llm_with_tools = llm.bind_tools(AGENT_TOOLS)
 
@@ -1534,7 +1547,7 @@ def agent_chat():
                 for tc in response.tool_calls:
                     tool_name = tc.get('name', '')
                     tool_args = tc.get('args', {})
-                    tool_result = _execute_agent_tool(tool_name, tool_args)
+                    tool_result = _execute_agent_tool(tool_name, tool_args, username)
                     messages.append(ToolMessage(content=tool_result, tool_call_id=tc.get('id', tool_name)))
             else:
                 break
@@ -1542,7 +1555,8 @@ def agent_chat():
         reply = response.content.strip() if response.content else ""
         return jsonify({"success": True, "data": {"reply": reply}})
     except Exception as e:
-        return jsonify({"success": False, "message": f"智能体回复失败: {str(e)}"}), 500
+        code, message = model_error(e)
+        return jsonify(success=False, code=code, message=message), 502
 
 
 @app.route('/health', methods=['GET'])

@@ -158,7 +158,7 @@
                   <input
                     :type="showApiKey ? 'text' : 'password'"
                     v-model="formData.apiKey"
-                    placeholder="sk-..."
+                    :placeholder="getConfigData(activeCategory, selectedProvider)?.hasApiKey ? '已设置，留空可保留密钥' : '输入服务商密钥'"
                     class="form-input mono-input"
                   >
                   <button class="toggle-visibility-btn" @click="showApiKey = !showApiKey" :title="showApiKey ? '隐藏' : '显示'">
@@ -187,7 +187,7 @@
               </div>
               <div v-else class="save-message-placeholder"></div>
               <div class="footer-actions">
-                <button class="test-conn-btn" @click="testConnection" :disabled="testing || !formData.apiKey">
+                <button class="test-conn-btn" @click="testConnection" :disabled="testing || (!formData.apiKey && !getConfigData(activeCategory, selectedProvider)?.hasApiKey)">
                   <svg v-if="testing" class="spin" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 11-6.219-8.56"/></svg>
                   <svg v-else viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
                   {{ testing ? '测试中...' : '测试连接' }}
@@ -337,11 +337,11 @@ export default {
       if (!data) return false
       const registryMeta = this.providerRegistry[catId]?.[pid] || {}
       const requiresApiKey = registryMeta.requiresApiKey !== false
-      const apiKey = (data.apiKey || '').trim()
+      const hasApiKey = data.hasApiKey
       const baseUrl = (data.baseUrl || '').trim()
       const defaultBaseUrl = (registryMeta.defaultBaseUrl || '').trim()
       if (requiresApiKey) {
-        return !!apiKey
+        return !!hasApiKey
       } else {
         return !!baseUrl && baseUrl !== defaultBaseUrl
       }
@@ -378,7 +378,7 @@ export default {
 
       const data = this.config[catId]?.[pid] || {}
       this.formData = {
-        apiKey: data.apiKey || '',
+        apiKey: '',
         baseUrl: data.baseUrl || '',
         models: Array.isArray(data.models) ? [...data.models] : [],
         enabled: data.enabled !== false,
@@ -430,7 +430,7 @@ export default {
       this.saveMessage = ''
       try {
         const res = await axios.put(`${API_BASE}/api/config/${this.activeCategory}/${this.selectedProvider}`, {
-          apiKey: this.formData.apiKey,
+          ...(this.formData.apiKey ? { apiKey: this.formData.apiKey } : {}),
           baseUrl: this.formData.baseUrl,
           models: this.formData.models,
           enabled: this.formData.enabled,
@@ -439,13 +439,9 @@ export default {
           if (!this.config[this.activeCategory]) {
             this.config[this.activeCategory] = {}
           }
-          this.config[this.activeCategory][this.selectedProvider] = {
-            ...(this.config[this.activeCategory][this.selectedProvider] || {}),
-            apiKey: this.formData.apiKey,
-            baseUrl: this.formData.baseUrl,
-            models: [...this.formData.models],
-            enabled: this.formData.enabled,
-          }
+          this.config[this.activeCategory][this.selectedProvider] = res.data.provider
+          this.formData.apiKey = ''
+          this.showApiKey = false
           this.loadConfigStatus()
           this.saveMessage = '配置保存成功！已自动同步至环境变量'
           this.saveMessageType = 'success'
@@ -470,7 +466,7 @@ export default {
       }
     },
     async testConnection() {
-      if (!this.formData.apiKey) {
+      if (!this.formData.apiKey && !this.getConfigData(this.activeCategory, this.selectedProvider)?.hasApiKey) {
         this.showToast('请先填写 API Key', 'error')
         return
       }
@@ -480,6 +476,8 @@ export default {
       try {
         const res = await axios.post(`${API_BASE}/api/test-connection`, {
           providerType,
+          category: this.activeCategory,
+          providerId: this.selectedProvider,
           apiKey: this.formData.apiKey,
           baseUrl: this.formData.baseUrl || this.currentProviderMeta.defaultBaseUrl,
           model: '',
@@ -565,7 +563,7 @@ export default {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--main_bg_color, url(../../static/img/background.jpg));
+  background: var(--main_bg_color, url(../../static/img/classroom-formulas.jpg));
   background-repeat: no-repeat;
   background-size: cover;
   background-position: center;
@@ -592,7 +590,7 @@ export default {
 }
 
 .api-mgmt-page.dark-mode {
-  background: #000000 !important;
+  background-image: var(--main_bg_color);
 }
 
 .api-mgmt-page.dark-mode .api-bg-filter {

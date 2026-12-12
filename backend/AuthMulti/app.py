@@ -11,12 +11,11 @@ AuthMulti — 多方式注册登录服务
 """
 from flask import Flask, request, jsonify, redirect
 from flask_cors import CORS
-from pymongo import MongoClient
 from bson import ObjectId
-from datetime import datetime, timedelta
-from dotenv import load_dotenv
+from datetime import datetime, timedelta, timezone
 import hashlib
-import random
+from werkzeug.security import generate_password_hash, check_password_hash
+from pymongo.errors import DuplicateKeyError
 import re
 import os
 import secrets
@@ -26,14 +25,18 @@ import ssl
 from email.mime.text import MIMEText
 from email.utils import formataddr
 
-load_dotenv()
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from session_auth import COOKIE, accounts, public_user, require_user, sign_in, token_hash
+from flask import g
+import click
 
 app = Flask(__name__)
 CORS(app)
 
 # MongoDB连接
-client = MongoClient('mongodb://localhost:27017/')
-db = client['omni_edu']
+db = accounts
 
 # ====== 配置读取 ======
 QQ_MAIL_USER = os.getenv('QQ_MAIL_USER', '')
@@ -54,25 +57,51 @@ OAUTH_REDIRECT_BASE = os.getenv('OAUTH_REDIRECT_BASE', 'http://localhost:3000')
 
 
 def hash_password(password):
-    return hashlib.sha256(password.encode()).hexdigest()
+    return generate_password_hash(password)
+
+
+@app.cli.command("grant-admin")
+@click.argument("account_id")
+def grant_admin(account_id):
+    """Grant configuration access to one existing MongoDB account."""
+    if not ObjectId.is_valid(account_id):
+        raise click.ClickException("账号 ID 无效")
+    user = db.users.find_one_and_update({"_id": ObjectId(account_id)}, {"$set": {"role": "admin"}})
+    if user is None:
+        raise click.ClickException("账号不存在")
+    click.echo(f"已授予 {user['username']} 配置管理权限")
+
+
+@app.before_request
+def check_auth_origin():
+    if request.method == "POST" and request.headers.get("Sec-Fetch-Site") == "cross-site":
+        return jsonify(code=403, message="请求来源无效"), 403
+
+
+def insert_user(user):
+    # Scope indexes to the new schema so duplicate names from older code-based
+    # signups do not prevent unrelated new registrations.
+    user["account_schema"] = 2
+    for field in ("username", "phone", "email", "qq_account", "wechat_account", "bind_qq", "bind_wechat"):
+        if user.get(field):
+            db.users.create_index(field, name="account_v2_" + field, unique=True,
+                                  partialFilterExpression={"account_schema": 2, field: {"$gt": ""}})
+    db.users.insert_one(user)
+
+
+def login_response(user, message):
+    profile = public_user(user)
+    return sign_in(user, jsonify(code=200, success=True, data=profile, user=profile, message=message))
+
+
+@app.errorhandler(DuplicateKeyError)
+def duplicate_account(error):
+    return jsonify(code=409, message="该账号已注册"), 409
 
 
 def generate_code():
-    return ''.join([str(random.randint(0, 9)) for _ in range(6)])
+    return f'{secrets.randbelow(1_000_000):06d}'
 
-
-# 验证码存储（生产环境建议用 Redis）
-sms_codes = {}
-email_codes = {}
-qq_codes = {}
-wechat_codes = {}
-
-_CODE_STORES = {
-    'phone': sms_codes,
-    'email': email_codes,
-    'qq': qq_codes,
-    'wechat': wechat_codes,
-}
 
 # 账号类型 → 用户表字段
 ACCOUNT_FIELDS = {
@@ -96,23 +125,24 @@ def detect_account_type(account):
     return None
 
 
-def save_code(account, code):
-    t = detect_account_type(account)
-    if t:
-        _CODE_STORES[t][account] = {'code': code, 'time': datetime.now()}
+def save_code(account, code, purpose):
+    db.auth_codes.create_index("expires", expireAfterSeconds=0)
+    db.auth_codes.replace_one({"_id": {"account": account, "purpose": purpose}}, {
+        "_id": {"account": account, "purpose": purpose}, "digest": hash_password(code),
+        "expires": datetime.now(timezone.utc) + timedelta(minutes=5), "attempts": 0
+    }, upsert=True)
 
 
-def check_code(account, code):
-    t = detect_account_type(account)
-    if not t:
+def consume_code(account, code, purpose):
+    if not isinstance(code, str) or not re.fullmatch(r"[0-9]{6}", code):
         return False
-    c = _CODE_STORES[t].get(account)
-    return bool(c and c['code'] == code and (datetime.now() - c['time']) < timedelta(minutes=5))
-
-
-def pop_code(account):
-    for store in _CODE_STORES.values():
-        store.pop(account, None)
+    key = {"account": account, "purpose": purpose}
+    record = db.auth_codes.find_one_and_update(
+        {"_id": key, "expires": {"$gt": datetime.now(timezone.utc)}, "attempts": {"$lt": 5}},
+        {"$inc": {"attempts": 1}})
+    if not record or not check_password_hash(record["digest"], code):
+        return False
+    return db.auth_codes.delete_one({"_id": key, "digest": record["digest"]}).deleted_count == 1
 
 
 def find_user_by_account(account):
@@ -134,6 +164,8 @@ DEV_RETURN_DEBUG_CODE = os.getenv('DEV_RETURN_DEBUG_CODE', 'false').lower() in (
 
 def _send_email_dev_hint(account, code):
     """调试模式：仅写日志，绝不返回 debug_code 给前端"""
+    if not DEV_RETURN_DEBUG_CODE:
+        return
     try:
         with open('email_debug_codes.log', 'a', encoding='utf-8') as f:
             f.write(f'[{datetime.now().isoformat()}] {account} -> {code}\n')
@@ -142,6 +174,8 @@ def _send_email_dev_hint(account, code):
 
 
 def _send_sms_dev_hint(account, code):
+    if not DEV_RETURN_DEBUG_CODE:
+        return
     try:
         with open('sms_debug_codes.log', 'a', encoding='utf-8') as f:
             f.write(f'[{datetime.now().isoformat()}] {account} -> {code}\n')
@@ -211,7 +245,7 @@ def send_sms_code_real(phone, code):
     # 调用 API 网关
     host = 'dysmsapi.aliyuncs.com'
     canonical_query = '&'.join(f'{k}={urllib.parse.quote_plus(str(v))}' for k, v in sorted(params.items()))
-    now = datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')
+    now = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
     canonical_headers = f'x-acs-action:SendSms\nx-acs-date:{now}\nx-acs-version:2017-05-25\n'
     signed_headers = 'x-acs-action;x-acs-date;x-acs-version'
@@ -277,7 +311,10 @@ def wechat_login_url():
         f'response_type=code&scope=snsapi_login&state={state}'
         f'#wechat_redirect'
     )
-    return jsonify({'code': 200, 'auth_url': auth_url, 'state': state})
+    response = jsonify(code=200, auth_url=auth_url, state=state)
+    response.set_cookie("omni_oauth_state", state, max_age=600, httponly=True, samesite="Lax",
+                        secure=request.is_secure or os.getenv("OMNI_HTTPS") == "1", path="/api/auth")
+    return response
 
 
 @app.route('/api/auth/wechat/callback', methods=['GET'])
@@ -285,7 +322,10 @@ def wechat_callback():
     """微信 OAuth 回调：code → access_token → openid"""
     code = request.args.get('code')
     state = request.args.get('state', '')
-    if not code or state not in oauth_states:
+    if not state or not secrets.compare_digest(request.cookies.get('omni_oauth_state', '').encode(), state.encode()):
+        return redirect(f'{OAUTH_REDIRECT_BASE}/auth?error=invalid_state')
+    authorization = oauth_states.pop(state, {})
+    if not code or authorization.get('channel') != request.endpoint.split('_')[0] or datetime.now() - authorization['time'] > timedelta(minutes=10):
         return redirect(f'{OAUTH_REDIRECT_BASE}/auth?error=wechat_invalid')
     if not WECHAT_APP_ID or not WECHAT_APP_SECRET:
         return redirect(f'{OAUTH_REDIRECT_BASE}/auth?error=wechat_unconfigured')
@@ -301,17 +341,17 @@ def wechat_callback():
         with urlopen(token_url, timeout=10) as r:
             token_data = _json.loads(r.read().decode())
     except Exception as e:
-        return redirect(f'{OAUTH_REDIRECT_BASE}/auth?error=wechat_token_failed&detail={urllib.parse.quote(str(e))}')
+        return redirect(f'{OAUTH_REDIRECT_BASE}/auth?error=wechat_token_failed')
 
     if 'openid' not in token_data:
-        return redirect(f'{OAUTH_REDIRECT_BASE}/auth?error=wechat_no_openid&detail={urllib.parse.quote(str(token_data))}')
+        return redirect(f'{OAUTH_REDIRECT_BASE}/auth?error=wechat_no_openid')
 
     openid = token_data['openid']
     # 创建或获取用户
     user = db.users.find_one({'bind_wechat': openid})
     if not user:
         user = {
-            'username': f'微信用户{openid[-4:]}',
+            'username': f'微信用户{ObjectId()}',
             'password': '',
             'phone': '',
             'email': '',
@@ -320,17 +360,8 @@ def wechat_callback():
             'created_at': datetime.now(),
             'avatar': ''
         }
-        result = db.users.insert_one(user)
-        user['_id'] = str(result.inserted_id)
-    else:
-        user['_id'] = str(user['_id'])
-    user.pop('password', None)
-    user['_id_str'] = user['_id']
-    del oauth_states[state]
-    # 跳转回前端，携带用户信息
-    import json as _json
-    user_json = urllib.parse.quote(_json.dumps({'id': user['_id'], 'username': user.get('username', '')}))
-    return redirect(f'{OAUTH_REDIRECT_BASE}/auth?wechat_login=1&user={user_json}')
+        insert_user(user)
+    return sign_in(user, redirect(f'{OAUTH_REDIRECT_BASE}/auth?wechat_login=1'))
 
 
 # ========================================================
@@ -349,7 +380,10 @@ def qq_login_url():
         f'response_type=code&client_id={QQ_APP_ID}&redirect_uri={urllib.parse.quote(redirect_uri)}&'
         f'state={state}'
     )
-    return jsonify({'code': 200, 'auth_url': auth_url, 'state': state})
+    response = jsonify(code=200, auth_url=auth_url, state=state)
+    response.set_cookie("omni_oauth_state", state, max_age=600, httponly=True, samesite="Lax",
+                        secure=request.is_secure or os.getenv("OMNI_HTTPS") == "1", path="/api/auth")
+    return response
 
 
 @app.route('/api/auth/qq/callback', methods=['GET'])
@@ -357,7 +391,10 @@ def qq_callback():
     """QQ OAuth 回调：code → access_token → openid"""
     code = request.args.get('code')
     state = request.args.get('state', '')
-    if not code or state not in oauth_states:
+    if not state or not secrets.compare_digest(request.cookies.get('omni_oauth_state', '').encode(), state.encode()):
+        return redirect(f'{OAUTH_REDIRECT_BASE}/auth?error=invalid_state')
+    authorization = oauth_states.pop(state, {})
+    if not code or authorization.get('channel') != request.endpoint.split('_')[0] or datetime.now() - authorization['time'] > timedelta(minutes=10):
         return redirect(f'{OAUTH_REDIRECT_BASE}/auth?error=qq_invalid')
     if not QQ_APP_ID or not QQ_APP_SECRET:
         return redirect(f'{OAUTH_REDIRECT_BASE}/auth?error=qq_unconfigured')
@@ -377,7 +414,7 @@ def qq_callback():
         token_data = dict(urllib.parse.parse_qsl(token_resp))
         access_token = token_data.get('access_token')
         if not access_token:
-            return redirect(f'{OAUTH_REDIRECT_BASE}/auth?error=qq_no_token&detail={urllib.parse.quote(token_resp)}')
+            return redirect(f'{OAUTH_REDIRECT_BASE}/auth?error=qq_no_token')
 
         # 获取 openid
         with urlopen(f'https://graph.qq.com/oauth2.0/me?access_token={access_token}', timeout=10) as r:
@@ -391,12 +428,12 @@ def qq_callback():
         if not openid:
             return redirect(f'{OAUTH_REDIRECT_BASE}/auth?error=qq_no_openid')
     except Exception as e:
-        return redirect(f'{OAUTH_REDIRECT_BASE}/auth?error=qq_token_failed&detail={urllib.parse.quote(str(e))}')
+        return redirect(f'{OAUTH_REDIRECT_BASE}/auth?error=qq_token_failed')
 
     user = db.users.find_one({'bind_qq': openid})
     if not user:
         user = {
-            'username': f'QQ用户{openid[-4:]}',
+            'username': f'QQ用户{ObjectId()}',
             'password': '',
             'phone': '',
             'email': '',
@@ -405,39 +442,13 @@ def qq_callback():
             'created_at': datetime.now(),
             'avatar': ''
         }
-        result = db.users.insert_one(user)
-        user['_id'] = str(result.inserted_id)
-    else:
-        user['_id'] = str(user['_id'])
-    user.pop('password', None)
-    user['_id_str'] = user['_id']
-    del oauth_states[state]
-    user_json = urllib.parse.quote(_json.dumps({'id': user['_id'], 'username': user.get('username', '')}))
-    return redirect(f'{OAUTH_REDIRECT_BASE}/auth?qq_login=1&user={user_json}')
+        insert_user(user)
+    return sign_in(user, redirect(f'{OAUTH_REDIRECT_BASE}/auth?qq_login=1'))
 
 
 # ========================================================
 # 验证码发送（带调试模式兜底：未配置凭证时也能用）
 # ========================================================
-def _dev_mode_email(account, code):
-    """未配置 SMTP 时：把验证码写到本地文件 + 返回给前端，避免完全跑不通"""
-    try:
-        with open('email_debug_codes.log', 'a', encoding='utf-8') as f:
-            f.write(f'[{datetime.now().isoformat()}] {account} -> {code}\n')
-    except Exception:
-        pass
-    return {'debug_code': code, 'dev_mode': True}
-
-
-def _dev_mode_sms(phone, code):
-    try:
-        with open('sms_debug_codes.log', 'a', encoding='utf-8') as f:
-            f.write(f'[{datetime.now().isoformat()}] {phone} -> {code}\n')
-    except Exception:
-        pass
-    return {'debug_code': code, 'dev_mode': True}
-
-
 @app.route('/api/auth/send-code', methods=['POST'])
 def send_code():
     """发送验证码：手机走短信、邮箱走 SMTP、QQ号/微信号走调试模式（无真实通道）。
@@ -461,8 +472,10 @@ def send_code():
         return jsonify({'code': 400, 'message': '账号格式不正确（支持QQ号/微信号/邮箱/手机号）'})
 
     # ======== 重置密码场景安全校验 ========
-    if purpose == 'reset':
-        user = find_user_by_account(account)
+    if purpose not in {"register", "login", "reset"}:
+        return jsonify(code=400, message="验证码用途无效"), 400
+    if purpose in {"reset", "login"}:
+        user = db.users.find_one({ACCOUNT_FIELDS[acct_type]: account})
         if not user:
             return jsonify({'code': 404, 'message': '该账号未注册，无法发送验证码'})
         # 该账号必须是 phone 或 email 类型；QQ/微信号注册的账号无密码可重置
@@ -477,7 +490,7 @@ def send_code():
     # 注册流程还是需要走到对应字段
 
     code = generate_code()
-    save_code(account, code)
+    save_code(account, code, purpose)
 
     # === QQ 号：无真实发送通道，直接调试模式 ===
     if acct_type == 'qq':
@@ -575,8 +588,17 @@ def send_code():
 # ========================================================
 @app.route('/api/auth/register', methods=['POST'])
 def register():
-    data = request.json
+    data = request.get_json(silent=True) or request.form
+    if not isinstance(data, dict) or any(not isinstance(v, str) for v in data.values()):
+        return jsonify(code=400, message="账户字段必须是文本"), 400
     method = data.get('method', 'password')
+
+    class_name = data.get('class_name')
+    student_id = data.get('student_id')
+    if not all(isinstance(v, str) and 0 < len(v.strip()) <= 64 for v in (class_name, student_id)):
+        return jsonify(code=400, message="请填写班级和学号（各不超过64个字符）"), 400
+    if method not in {"password", "code"}:
+        return jsonify(code=400, message="不支持的注册方式"), 400
 
     if method == 'password':
         username = data.get('username', '').strip()
@@ -584,6 +606,8 @@ def register():
         phone = data.get('phone', '').strip()
         email = data.get('email', '').strip()
 
+        if username == 'teacher':
+            return jsonify(code=409, message='该用户名已保留'), 409
         if not username or not password:
             return jsonify({'code': 400, 'message': '用户名和密码不能为空'})
         if len(password) < 6:
@@ -608,25 +632,26 @@ def register():
             'wechat_account': '',
             'bind_wechat': '',
             'bind_qq': '',
+            'class_name': class_name.strip(), 'student_id': student_id.strip(),
             'created_at': datetime.now(),
             'avatar': '',
             'bio': ''
         }
-        result = db.users.insert_one(user)
-        user['_id'] = str(result.inserted_id)
-        del user['password']
-        return jsonify({'code': 200, 'message': '注册成功', 'data': user})
+        insert_user(user)
+        return login_response(user, '注册成功')
 
     elif method == 'code':
         account = data.get('account', '').strip()
         code = data.get('code', '').strip()
         password = data.get('password', '')
 
+        if len(password) < 6:
+            return jsonify(code=400, message='密码至少6位'), 400
         acct_type = detect_account_type(account)
         if not acct_type:
             return jsonify({'code': 400, 'message': '账号格式不正确（支持QQ号/微信号/邮箱/手机号）'})
 
-        if not check_code(account, code):
+        if not consume_code(account, code, 'register'):
             return jsonify({'code': 403, 'message': '验证码错误或已过期'})
 
         # 检查账号是否已被注册（按类型对应字段 + 用户名）
@@ -645,7 +670,7 @@ def register():
             prefix = '微信用户'
 
         user = {
-            'username': f'{prefix}{account[-4:]}',
+            'username': f'{prefix}{ObjectId()}',
             'password': hash_password(password) if password else '',
             'phone': account if acct_type == 'phone' else '',
             'email': account if acct_type == 'email' else '',
@@ -653,17 +678,15 @@ def register():
             'wechat_account': account if acct_type == 'wechat' else '',
             'bind_wechat': '',
             'bind_qq': '',
+            'class_name': class_name.strip(), 'student_id': student_id.strip(),
             'created_at': datetime.now(),
             'avatar': '',
             'bio': ''
         }
-        result = db.users.insert_one(user)
-        user['_id'] = str(result.inserted_id)
-        del user['password']
+        insert_user(user)
 
-        pop_code(account)
 
-        return jsonify({'code': 200, 'message': '注册成功', 'data': user})
+        return login_response(user, '注册成功')
 
 
 # ========================================================
@@ -671,82 +694,67 @@ def register():
 # ========================================================
 @app.route('/api/auth/login', methods=['POST'])
 def login():
-    data = request.json
+    data = request.get_json(silent=True) or request.form
+    if not isinstance(data, dict) or any(not isinstance(v, str) for v in data.values()):
+        return jsonify(code=400, message="账户字段必须是文本"), 400
     method = data.get('method', 'password')
 
     if method == 'password':
-        account = data.get('account', '').strip()
+        account = (data.get('account') or data.get('username', '')).strip()
         password = data.get('password', '')
 
         if not account or not password:
             return jsonify({'code': 400, 'message': '请输入账号和密码'})
 
         user = find_user_by_account(account)
-
-        if not user or user.get('password') != hash_password(password):
-            return jsonify({'code': 401, 'message': '账号或密码错误'})
-
-        user['_id'] = str(user['_id'])
-        del user['password']
-        return jsonify({'code': 200, 'message': '登录成功', 'data': user})
+        demo_password = os.getenv("OMNI_DEMO_PASSWORD", "")
+        if not user and account == "teacher" and demo_password and secrets.compare_digest(password.encode(), demo_password.encode()):
+            db.users.update_one({"username": "teacher"}, {"$setOnInsert": {
+                "username": "teacher", "role": "teacher", "password": hash_password(password),
+                "created_at": datetime.now()}}, upsert=True)
+            user = db.users.find_one({"username": "teacher"})
+        stored = user.get('password', '') if user else ''
+        legacy = bool(re.fullmatch(r'[0-9a-f]{64}', stored))
+        valid = secrets.compare_digest(stored, hashlib.sha256(password.encode()).hexdigest()) if legacy else bool(stored and check_password_hash(stored, password))
+        if not valid:
+            return jsonify(code=401, message="账号或密码错误"), 401
+        if legacy:
+            db.users.update_one({"_id": user["_id"], "password": stored}, {"$set": {"password": hash_password(password)}})
+        return login_response(user, "登录成功")
 
     elif method == 'code':
         account = data.get('account', '').strip()
         code = data.get('code', '').strip()
 
-        if not check_code(account, code):
+        if not consume_code(account, code, 'login'):
             return jsonify({'code': 403, 'message': '验证码错误或已过期'})
 
-        user = find_user_by_account(account)
+        field = ACCOUNT_FIELDS.get(detect_account_type(account))
+        user = db.users.find_one({field: account}) if field else None
 
         if not user:
             return jsonify({'code': 404, 'message': '该账号未注册，请先注册'})
 
-        pop_code(account)
 
-        user['_id'] = str(user['_id'])
-        del user['password']
-        return jsonify({'code': 200, 'message': '登录成功', 'data': user})
+        return login_response(user, "登录成功")
 
-    elif method == 'wechat':
-        openid = data.get('openid', '')
-        if not openid:
-            return jsonify({'code': 400, 'message': '微信授权失败'})
-        user = db.users.find_one({'bind_wechat': openid})
-        if not user:
-            user = {
-                'username': f'微信用户{openid[-4:]}',
-                'password': '',
-                'phone': '', 'email': '',
-                'bind_wechat': openid, 'bind_qq': '',
-                'created_at': datetime.now(), 'avatar': ''
-            }
-            result = db.users.insert_one(user)
-            user['_id'] = str(result.inserted_id)
-        else:
-            user['_id'] = str(user['_id'])
-            del user['password']
-        return jsonify({'code': 200, 'message': '微信登录成功', 'data': user})
+    return jsonify(code=400, message="请使用密码、验证码或官方扫码入口登录"), 400
 
-    elif method == 'qq':
-        qq_openid = data.get('qq_openid', '')
-        if not qq_openid:
-            return jsonify({'code': 400, 'message': 'QQ授权失败'})
-        user = db.users.find_one({'bind_qq': qq_openid})
-        if not user:
-            user = {
-                'username': f'QQ用户{qq_openid[-4:]}',
-                'password': '',
-                'phone': '', 'email': '',
-                'bind_wechat': '', 'bind_qq': qq_openid,
-                'created_at': datetime.now(), 'avatar': ''
-            }
-            result = db.users.insert_one(user)
-            user['_id'] = str(result.inserted_id)
-        else:
-            user['_id'] = str(user['_id'])
-            del user['password']
-        return jsonify({'code': 200, 'message': 'QQ登录成功', 'data': user})
+
+@app.get('/api/auth/me')
+def me():
+    denied = require_user()
+    if denied:
+        return denied
+    return jsonify(code=200, data=g.user), 200, {"Cache-Control": "no-store"}
+
+
+@app.post('/api/auth/logout')
+def logout():
+    db.sessions.delete_one({"_id": token_hash()})
+    response = jsonify(code=200, message="已退出登录")
+    response.delete_cookie(COOKIE, path="/api")
+    return response
 
 
 @app.route('/api/auth/reset-password', methods=['POST'])
@@ -778,11 +786,11 @@ def reset_password():
         })
 
     # 校验账号存在
-    user = find_user_by_account(account)
+    user = db.users.find_one({ACCOUNT_FIELDS[acct_type]: account})
     if not user:
         return jsonify({'code': 404, 'message': '该账号未注册，无法重置密码'})
 
-    if not check_code(account, code):
+    if not consume_code(account, code, 'reset'):
         return jsonify({'code': 403, 'message': '验证码错误或已过期'})
 
     db.users.update_one(
@@ -790,7 +798,7 @@ def reset_password():
         {'$set': {'password': hash_password(new_password)}}
     )
 
-    pop_code(account)
+    db.sessions.delete_many({'user_id': user['_id']})
 
     return jsonify({'code': 200, 'message': '密码重置成功，请使用新密码登录'})
 

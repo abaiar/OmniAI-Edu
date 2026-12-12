@@ -12,13 +12,12 @@ interface ThemeContextType {
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
-const API_BASE = 'http://127.0.0.1:5010';
 const SYNC_INTERVAL = 2000;
 const SYSTEM_THEME_KEY = 'taa-system-theme';
 
 async function fetchSystemTheme(): Promise<'light' | 'dark' | null> {
   try {
-    const res = await fetch(`${API_BASE}/api/theme`, { signal: AbortSignal.timeout(3000) });
+    const res = await fetch('/api/portal-theme', { signal: AbortSignal.timeout(3000) });
     if (res.ok) {
       const data = await res.json();
       if (data.theme === 'light' || data.theme === 'dark') {

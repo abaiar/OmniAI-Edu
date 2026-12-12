@@ -155,7 +155,7 @@ OmniAI Edu/
 
 | 服务 | 端口 | 技术栈 | 说明 |
 |------|------|--------|------|
-| 登录服务 | 5000 | Flask + MongoDB | 用户注册/登录，支持内存回退模式 |
+| 登录服务 | 5000 | Flask + MongoDB | 旧客户端的注册和登录兼容入口 |
 | 手写数字识别 | 5005 | Flask + PyTorch | CNN 推理，GPU 加速，逐层可视化 |
 | OpenMAIC 智能课堂 | 5006 | Next.js + React | 多智能体互动课堂引擎 |
 | API 统一管理 | 5010 | Flask | 15+ 服务商 API Key 管理，自动同步 |
@@ -183,10 +183,10 @@ cd OmniAI-Edu
 ### 2. 配置环境变量
 
 ```bash
-cp .env.example .env
+cp .env.example backend/.env
 ```
 
-编辑 `.env`，至少配置一个 LLM 服务商的 API Key：
+编辑 `backend/.env`，至少配置一个 LLM 服务商的 API Key：
 
 ```env
 DASHSCOPE_API_KEY="你的通义千问API Key"
@@ -323,7 +323,6 @@ npm run dev
 | GET | `/api/config/status` | 获取配置状态概览 |
 | POST | `/api/config/sync-to-env` | 手动同步配置到环境变量 |
 | GET | `/api/openmaic/providers` | 获取 OpenMAIC 可用服务商 |
-| POST | `/api/openmaic/resolve-key` | 解析服务商 API Key |
 | GET | `/api/theme` | 获取主题设置 |
 | POST | `/api/theme` | 更新主题设置 |
 
@@ -376,3 +375,11 @@ OpenMAIC 提供完整的 RESTful API，详见 [OpenMAIC 文档](https://github.c
 本项目基于 [GNU Affero General Public License v3.0](https://www.gnu.org/licenses/agpl-3.0.html) 开源。
 
 其中 OpenMAIC 模块同样遵循 AGPL-3.0 协议，商业授权请联系：**thu_maic@tsinghua.edu.cn**
+
+### 账户与服务配置
+
+把根目录的 `.env.example` 复制到 `backend/.env`。用 `python -c "import secrets; print(secrets.token_urlsafe(48))"` 生成随机值并填入 `OMNI_CONFIG_SERVICE_TOKEN`，供课堂服务与配置服务在服务端通信。用 `python backend/main.py` 启动时会自动加载该文件。分开启动课堂时，请向课堂进程传入相同的环境变量。HTTPS 部署将 `OMNI_HTTPS` 设为 `1`。
+
+新注册的账号具有学生权限。管理员可在服务器使用已安装后端依赖的 Python，在 `backend/AuthMulti` 下执行 `python -m flask --app app grant-admin <账号的MongoDB对象ID>`，为已核实的账号开通配置管理。刷新页面后即可进入首页的「API 管理」。输入新密钥可替换原值，留空可保留，重置供应商会清除该项设置。管理页写入本机的 `backend/.env.providers`。练习服务重启后读取更新，课堂定期读取服务端配置。
+
+如需教师演示账号，可在首次登录前设置 `OMNI_DEMO_PASSWORD`，再以 `teacher` 和该密码登录。已有同名账号沿用其数据库密码。前后端使用同源的 `/api` 路径，跨设备访问时请将该路径代理到对应服务。门户和课堂默认沿用浏览器当前主机名，端口分别为 3000 和 5006。定制部署可为前端设置 `VITE_OPENMAIC_URL`，为课堂设置 `NEXT_PUBLIC_PORTAL_URL`。

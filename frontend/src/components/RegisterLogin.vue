@@ -2,7 +2,7 @@
   <div class="auth-container">
     <div class="auth-box">
       <h2>注册账号</h2>
-      <p class="subtitle">完成注册后即可使用教师助手全部功能</p >
+      <p class="subtitle">注册后即可进入课堂、参加练习和查看学习反馈</p >
 
       <!-- 切换Tab -->
       <div class="tab-switch">
@@ -106,8 +106,6 @@ export default {
     handleAuthSuccess(userData, tip) {
       const userStore = useUserStore()
       userStore.login(userData)
-      localStorage.setItem('user_id', userData._id)
-      localStorage.setItem('username', userData.username)
       this.showToast(tip, 'success')
       setTimeout(() => {
         const redirect = this.$route.query.redirect || '/'
@@ -206,6 +204,10 @@ export default {
     },
     handleOAuthCallback() {
       const params = new URLSearchParams(window.location.search)
+      if ((params.has('wechat_login') || params.has('qq_login')) && useUserStore().isAuthenticated) {
+        this.$router.replace('/')
+        return
+      }
       const error = params.get('error')
       if (error) {
         this.showToast(`授权失败：${error}`, 'error')
@@ -229,7 +231,7 @@ export default {
   display: flex;
   justify-content: center;
   align-items: center;
-  background-image: url('../../assets/background.jpg');
+  background-image: url('../../static/img/classroom-formulas.jpg');
   background-size: cover;
   background-position: center;
   padding: 24px;

@@ -21,6 +21,7 @@
     </div>
 
     <div class="progress-section">
+      <p v-if="requestedCount > questions.length" class="question-count-note">本次请求 {{ requestedCount }} 道题，当前可用 {{ questions.length }} 道，本次练习按实际题数计分。</p>
       <div class="progress-info">
         <span class="progress-text">第 {{ currentIndex + 1 }} 题 / 共 {{ questions.length }} 题</span>
         <span class="progress-percent">{{ progressPercent }}%</span>
@@ -142,6 +143,7 @@ export default {
     return {
       isDark: false,
       questions: [],
+      requestedCount: 0,
       answers: {},
       currentIndex: 0,
       transitionName: 'slide-left',
@@ -209,6 +211,7 @@ export default {
             }
             return q
           })
+          this.requestedCount = Number(parsed.requestedCount) || this.questions.length
           this.quizMeta.type = parsed.type || ''
           this.quizMeta.difficulty = parsed.difficulty || ''
           this.quizMeta.topic = parsed.topic || ''
@@ -241,7 +244,8 @@ export default {
     },
     renderQuestionText(text) {
       if (!text) return ''
-      return text.replace(/```([\s\S]*?)```/g, '<pre class="code-block"><code>$1</code></pre>')
+      const escaped = String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      return escaped.replace(/```([\s\S]*?)```/g, '<pre class="code-block"><code>$1</code></pre>')
         .replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>')
     },
     selectOption(value) {
@@ -314,9 +318,10 @@ export default {
 </script>
 
 <style scoped>
+.question-count-note { margin-bottom: 0.75rem; font-size: 0.9rem; }
 .quiz-page {
   min-height: 100vh;
-  background: linear-gradient(135deg, #0c0c1d 0%, #1a1a3e 50%, #0d0d2b 100%);
+  background: var(--lesson-background);
   padding: 20px;
   color: #fff;
   display: flex;
@@ -868,7 +873,7 @@ export default {
 }
 
 .quiz-page:not(.dark-mode) {
-  background: linear-gradient(135deg, #f0f4ff 0%, #e8eeff 50%, #f5f0ff 100%);
+  background: var(--lesson-background);
   color: #1a1a2e;
 }
 

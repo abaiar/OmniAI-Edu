@@ -155,7 +155,7 @@ OmniAI Edu/
 
 | Service | Port | Stack | Description |
 |---------|------|-------|-------------|
-| Login Service | 5000 | Flask + MongoDB | User registration/login with memory fallback |
+| Login Service | 5000 | Flask + MongoDB | Compatibility entry points for registration and login |
 | Digit Recognition | 5005 | Flask + PyTorch | CNN inference, GPU acceleration, layer-by-layer visualization |
 | OpenMAIC Classroom | 5006 | Next.js + React | Multi-agent interactive classroom engine |
 | API Management | 5010 | Flask | 15+ provider API key management, auto-sync |
@@ -183,10 +183,10 @@ cd OmniAI-Edu
 ### 2. Configure Environment Variables
 
 ```bash
-cp .env.example .env
+cp .env.example backend/.env
 ```
 
-Edit `.env` and configure at least one LLM provider API key:
+Edit `backend/.env` and configure at least one LLM provider API key:
 
 ```env
 DASHSCOPE_API_KEY="your-dashscope-api-key"
@@ -323,7 +323,6 @@ After launching, access the API management interface to configure provider API k
 | GET | `/api/config/status` | Get configuration status overview |
 | POST | `/api/config/sync-to-env` | Manually sync config to env files |
 | GET | `/api/openmaic/providers` | Get OpenMAIC available providers |
-| POST | `/api/openmaic/resolve-key` | Resolve provider API key |
 | GET | `/api/theme` | Get theme settings |
 | POST | `/api/theme` | Update theme settings |
 

@@ -54,6 +54,8 @@ let _apiMgmtCache: { data: Record<string, unknown> | null; timestamp: number } =
 };
 
 async function fetchApiMgmtConfig(): Promise<Record<string, unknown> | null> {
+  const serviceToken = process.env.OMNI_CONFIG_SERVICE_TOKEN;
+  if (!serviceToken) return null;
   const now = Date.now();
   if (_apiMgmtCache.data && now - _apiMgmtCache.timestamp < API_MGMT_CACHE_TTL) {
     return _apiMgmtCache.data;
@@ -62,7 +64,9 @@ async function fetchApiMgmtConfig(): Promise<Record<string, unknown> | null> {
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), API_MGMT_FETCH_TIMEOUT);
-    const res = await fetch(`${API_MGMT_BASE_URL}/api/config`, {
+    const res = await fetch(`${API_MGMT_BASE_URL}/internal/provider-config`, {
+      headers: { Authorization: `Bearer ${serviceToken}` },
+      cache: 'no-store',
       signal: controller.signal,
     });
     clearTimeout(timer);
@@ -108,8 +112,12 @@ function mergeApiMgmtConfig(base: ServerConfig, apiMgmt: Record<string, unknown>
         : undefined;
       const enabled = providerData.enabled !== false;
 
-      if (!enabled) continue;
-      if (!apiKey && !baseUrl) continue;
+      if (!enabled) { delete base[configKey][providerId]; continue; }
+      const keyless = ['ollama', 'voxcpm-tts', 'unpdf', 'mineru'].includes(providerId);
+      if (!apiKey && !(keyless && baseUrl)) {
+        delete base[configKey][providerId];
+        continue;
+      }
 
       if (base[configKey][providerId]) {
         if (apiKey) base[configKey][providerId].apiKey = apiKey;

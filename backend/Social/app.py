@@ -9,15 +9,20 @@ Social — 社交服务（个人主页 / 关注粉丝 / 私信）
 """
 from flask import Flask, request, jsonify
 from flask_cors import CORS
-from pymongo import MongoClient
 from bson import ObjectId
 from datetime import datetime
 
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from session_auth import accounts, guard_service
+from flask import g
+
 app = Flask(__name__)
 CORS(app)
+guard_service(app)
 
-client = MongoClient('mongodb://localhost:27017/')
-db = client['omni_edu']
+db = accounts
 
 
 def _serialize_post(post):
@@ -37,15 +42,15 @@ def _serialize_post(post):
 @app.route('/api/social/profile/<username>', methods=['GET'])
 def get_profile(username):
     """个人主页：用户信息 + 关注/粉丝/获赞/收藏/浏览/帖子数统计"""
-    viewer_id = (request.args.get('viewer_id') or '').strip()
+    viewer_id = g.user["_id"]
 
     user = db.users.find_one({'username': username})
     if not user:
-        return jsonify({'code': 404, 'message': '用户不存在'})
+        return jsonify({'code': 404, 'message': '用户不存在'}), 404
 
     # 帖子统计（主帖 + 回复都算获赞/浏览）
     agg = list(db.discussions.aggregate([
-        {'$match': {'username': username}},
+        {'$match': {'user_id': str(user['_id']), **({} if str(user['_id']) == viewer_id else {'is_private': {'$ne': True}, 'parent_id': None})}},
         {'$group': {
             '_id': None,
             'likes': {'$sum': {'$ifNull': ['$likes', 0]}},
@@ -60,13 +65,9 @@ def get_profile(username):
     followers_count = db.follows.count_documents({'followee': username})
 
     is_self = bool(viewer_id) and str(user.get('_id')) == viewer_id
-    is_following = False
-    if viewer_id and not is_self:
-        viewer = db.users.find_one({'_id': ObjectId(viewer_id)}) if ObjectId.is_valid(viewer_id) else None
-        if viewer:
-            is_following = db.follows.find_one({
-                'follower': viewer.get('username'), 'followee': username
-            }) is not None
+    is_following = not is_self and db.follows.find_one({
+        'follower': g.user["username"], 'followee': username
+    }) is not None
 
     return jsonify({
         'code': 200,
@@ -96,14 +97,11 @@ def get_profile(username):
 def update_bio(username):
     """修改个人简介（仅本人）"""
     data = request.json or {}
-    user_id = (data.get('user_id') or '').strip()
+    user_id = g.user["_id"]
     bio = (data.get('bio') or '').strip()[:200]
 
-    if not user_id or not ObjectId.is_valid(user_id):
-        return jsonify({'code': 401, 'message': '需要登录'})
-    user = db.users.find_one({'_id': ObjectId(user_id)})
-    if not user or user.get('username') != username:
-        return jsonify({'code': 403, 'message': '只能修改自己的简介'})
+    if username != g.user["username"]:
+        return jsonify(code=403, message="只能修改自己的简介"), 403
 
     db.users.update_one({'_id': ObjectId(user_id)}, {'$set': {'bio': bio}})
     return jsonify({'code': 200, 'message': '简介已更新', 'data': {'bio': bio}})
@@ -116,21 +114,14 @@ def update_bio(username):
 def toggle_follow():
     """关注/取消关注（切换式）"""
     data = request.json or {}
-    user_id = (data.get('user_id') or '').strip()
     target_username = (data.get('target_username') or '').strip()
-
-    if not user_id or not ObjectId.is_valid(user_id):
-        return jsonify({'code': 401, 'message': '需要登录'})
-    user = db.users.find_one({'_id': ObjectId(user_id)})
-    if not user:
-        return jsonify({'code': 401, 'message': '用户不存在'})
-    me = user.get('username', '')
+    me = g.user["username"]
     if me == target_username:
         return jsonify({'code': 400, 'message': '不能关注自己'})
 
     target = db.users.find_one({'username': target_username})
     if not target:
-        return jsonify({'code': 404, 'message': '目标用户不存在'})
+        return jsonify({'code': 404, 'message': '目标用户不存在'}), 404
 
     existing = db.follows.find_one({'follower': me, 'followee': target_username})
     if existing:
@@ -166,14 +157,15 @@ def follow_list(username):
 @app.route('/api/social/posts/<username>', methods=['GET'])
 def user_posts(username):
     """用户的主帖，按 公开/私密 分栏。私密仅本人可见。"""
-    viewer_id = (request.args.get('viewer_id') or '').strip()
+    viewer_id = g.user["_id"]
 
     user = db.users.find_one({'username': username})
     if not user:
-        return jsonify({'code': 404, 'message': '用户不存在'})
+        return jsonify({'code': 404, 'message': '用户不存在'}), 404
+
     is_self = bool(viewer_id) and str(user['_id']) == viewer_id
 
-    query = {'username': username, 'parent_id': None}
+    query = {'user_id': str(user['_id']), 'parent_id': None}
     if not is_self:
         query['is_private'] = {'$ne': True}
 
@@ -192,17 +184,17 @@ def user_posts(username):
 @app.route('/api/social/posts/<post_id>/visibility', methods=['POST'])
 def toggle_visibility(post_id):
     """公开 ⇆ 私密 切换（仅作者本人）"""
-    data = request.json or {}
-    user_id = (data.get('user_id') or '').strip()
+    user_id = g.user["_id"]
 
     try:
         post = db.discussions.find_one({'_id': ObjectId(post_id)})
     except Exception:
         return jsonify({'code': 400, 'message': '参数错误'})
     if not post:
-        return jsonify({'code': 404, 'message': '帖子不存在'})
-    if not user_id or str(post.get('user_id') or '') != user_id:
-        return jsonify({'code': 403, 'message': '只能操作自己的帖子'})
+        return jsonify({'code': 404, 'message': '帖子不存在'}), 404
+
+    if post.get('parent_id') or str(post.get('user_id') or '') != user_id:
+        return jsonify({'code': 403, 'message': '只能操作自己的帖子'}), 403
 
     new_val = not post.get('is_private', False)
     db.discussions.update_one({'_id': ObjectId(post_id)}, {'$set': {'is_private': new_val}})
@@ -216,7 +208,7 @@ def toggle_visibility(post_id):
 @app.route('/api/social/messages', methods=['POST'])
 def send_message():
     data = request.json or {}
-    from_user = (data.get('from_user') or '').strip()
+    from_user = g.user["username"]
     to_user = (data.get('to_user') or '').strip()
     content = (data.get('content') or '').strip()
 
@@ -227,7 +219,7 @@ def send_message():
 
     target = db.users.find_one({'username': to_user})
     if not target:
-        return jsonify({'code': 404, 'message': '对方用户不存在'})
+        return jsonify({'code': 404, 'message': '对方用户不存在'}), 404
 
     msg = {
         'from_user': from_user,
@@ -245,6 +237,8 @@ def send_message():
 @app.route('/api/social/messages/conversations/<username>', methods=['GET'])
 def conversations(username):
     """会话列表：每个对话人的最后一条消息 + 未读数"""
+    if username != g.user["username"]:
+        return jsonify(code=403, message="只能访问自己的私信"), 403
     msgs = list(db.messages.find(
         {'$or': [{'from_user': username}, {'to_user': username}]},
         sort=[('created_at', -1)]
@@ -272,6 +266,8 @@ def conversations(username):
 @app.route('/api/social/messages/chat/<username>/<peer>', methods=['GET'])
 def chat_detail(username, peer):
     """两人的完整聊天记录，并把对方发给我的标记为已读"""
+    if username != g.user["username"]:
+        return jsonify(code=403, message="只能访问自己的私信"), 403
     msgs = list(db.messages.find(
         {'$or': [
             {'from_user': username, 'to_user': peer},
@@ -301,6 +297,8 @@ def chat_detail(username, peer):
 
 @app.route('/api/social/messages/unread/<username>', methods=['GET'])
 def unread_count(username):
+    if username != g.user["username"]:
+        return jsonify(code=403, message="只能访问自己的私信"), 403
     count = db.messages.count_documents({'to_user': username, 'read': False})
     return jsonify({'code': 200, 'data': {'unread': count}})
 

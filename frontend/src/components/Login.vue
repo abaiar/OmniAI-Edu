@@ -3,7 +3,7 @@
     <div class="login-box">
 <!-- ===== 登录模式 ===== -->
 <template v-if="mode === 'login'">
-  <h1 class="login-title">微信号/QQ号/邮箱登录</h1>
+  <h1 class="login-title">登录师小助</h1>
 
   <form @submit.prevent="handleSubmit" class="login-form" novalidate>
     <div class="form-row">
@@ -12,7 +12,7 @@
         id="account"
         v-model="form.username"
         type="text"
-        placeholder="微信号/QQ号/邮箱"
+        placeholder="用户名、手机号或绑定的账号"
         autocomplete="username"
         spellcheck="false"
       >
@@ -37,7 +37,7 @@
   </form>
 
   <div class="bottom-links">
-    <a class="link-left" @click="mode = 'reset'" href=" ">忘记密码？</a >
+    <a class="link-left" @click.prevent="mode = 'reset'" href="#">忘记密码？</a >
   </div>
 
   <p class="register-row">
@@ -155,23 +155,21 @@ const handleSubmit = async () => {
   isLoading.value = true
 
   try {
-    const res = await fetch('http://localhost:5000/login', {
+    const res = await fetch('/api/auth/login', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({
-        username: form.username.trim(),
+        account: form.username.trim(),
         password: form.password
       })
     })
     
     const data = await res.json()
     
-    if (data.success) {
-      userStore.login(data.user)
-      localStorage.setItem('user_id', data.user.username)
-      localStorage.setItem('username', data.user.username)
+    if (res.ok && data.code === 200) {
+      userStore.login(data.data)
       const redirect = router.currentRoute.value.query.redirect || '/'
       router.push(redirect)
     } else {
@@ -289,7 +287,7 @@ const backToLogin = () => {
   display: flex;
   align-items: center;
   justify-content: center;
-  background-image: url('../../assets/background.jpg');
+  background-image: url('../../static/img/classroom-formulas.jpg');
   background-size: cover;
   background-position: center;
   padding: 24px;

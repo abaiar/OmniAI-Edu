@@ -1,16 +1,18 @@
 <template>
   <div id="app">
     <router-view />
-    <FloatingAgent />
+    <FloatingAgent v-if="accountId" :key="accountId" :account-id="accountId" />
   </div>
 </template>
 
 <script>
+import { useUserStore } from './store/user'
 import FloatingAgent from './components/FloatingAgent.vue'
 
 export default {
   name: 'App',
   components: { FloatingAgent },
+  computed: { accountId() { return useUserStore().user?._id } },
   mounted() {
     const savedTheme = (() => { try { return localStorage.getItem('theme') } catch (e) { return null } })()
     const html = document.documentElement
@@ -26,6 +28,12 @@ export default {
 </script>
 
 <style>
+:root {
+  --lesson-background: linear-gradient(#f7f9ffce, #f2f5ffdc), url('../static/img/classroom-formulas.jpg') center / cover fixed;
+}
+html[data-theme="Dark"] {
+  --lesson-background: linear-gradient(#0f1634d9, #111b37e0), url('../static/img/classroom-formulas.jpg') center / cover fixed;
+}
 * {
   margin: 0;
   padding: 0;

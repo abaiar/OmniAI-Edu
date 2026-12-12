@@ -56,7 +56,10 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const apiKey = resolveTTSApiKey(ttsProviderId, ttsApiKey || undefined);
+    const storedUrl = resolveTTSBaseUrl(ttsProviderId);
+    const apiKey = clientBaseUrl && clientBaseUrl !== storedUrl
+      ? ttsApiKey || ''
+      : resolveTTSApiKey(ttsProviderId, ttsApiKey || undefined);
     const baseUrl = clientBaseUrl
       ? clientBaseUrl
       : resolveTTSBaseUrl(ttsProviderId, ttsBaseUrl || undefined);

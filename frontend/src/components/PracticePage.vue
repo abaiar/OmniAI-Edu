@@ -7,10 +7,13 @@
         </svg>
         返回主页
       </button>
-      <h1 class="page-title">动手做 - 手写数字识别练习</h1>
-      <p class="page-subtitle">通过多种题型巩固知识，从代码理解到实践应用全面提升</p>
+      <h1 class="page-title">动手做</h1>
+      <p class="page-subtitle">选一个实验，调整输入并观察算法结果。</p>
     </div>
 
+    <ExperimentCatalog />
+
+    <h2 class="section-label practice-section-title">手写数字识别练习</h2>
     <div class="difficulty-section">
       <h3 class="section-label">
         <svg viewBox="0 0 1024 1024" width="18" height="18">
@@ -168,12 +171,14 @@
 </template>
 
 <script>
+import ExperimentCatalog from './experiments/ExperimentCatalog.vue'
 import axios from 'axios'
 
 const API_BASE = ''
 
 export default {
   name: 'PracticePage',
+  components: { ExperimentCatalog },
   data() {
     return {
       globalDifficulty: 3,
@@ -248,6 +253,7 @@ export default {
             query: {
               data: encodeURIComponent(JSON.stringify({
                 questions: resData.data.questions,
+                requestedCount: resData.data.requested_count,
                 type: resData.data.type,
                 difficulty: resData.data.difficulty,
                 topic: resData.data.topic
@@ -292,6 +298,7 @@ export default {
             query: {
               data: encodeURIComponent(JSON.stringify({
                 questions: resData.data.questions,
+                requestedCount: resData.data.requested_count,
                 type: resData.data.type,
                 difficulty: resData.data.difficulty,
                 topic: resData.data.topic
@@ -325,7 +332,7 @@ export default {
 <style scoped>
 .practice-page {
   min-height: 100vh;
-  background: linear-gradient(135deg, #0c0c1d 0%, #1a1a3e 50%, #0d0d2b 100%);
+  background: var(--lesson-background);
   padding: 24px;
   color: #fff;
   position: relative;
@@ -416,6 +423,12 @@ export default {
   font-weight: 600;
   color: #ccc;
   margin-bottom: 14px;
+}
+
+.practice-section-title {
+  max-width: 900px;
+  margin: 0 auto 14px;
+  font-size: 1.2rem;
 }
 
 .section-label svg {
@@ -931,7 +944,7 @@ export default {
 }
 
 .practice-page:not(.dark-mode) {
-  background: linear-gradient(135deg, #f0f4ff 0%, #e8eeff 50%, #f5f0ff 100%);
+  background: var(--lesson-background);
   color: #1a1a2e;
 }
 

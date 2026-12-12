@@ -187,7 +187,7 @@ export default {
   },
   methods: {
     goBack() {
-      this.$router.push('/demo')
+      this.$router.push(this.$route.query.from === 'practice' ? '/practice' : '/demo')
     },
     checkDarkMode() {
       this.isDark = document.documentElement.classList.contains('Dark') || document.documentElement.getAttribute('data-theme') === 'Dark'
@@ -357,7 +357,7 @@ export default {
 <style scoped>
 .digit-recognizer {
   min-height: 100vh;
-  background: linear-gradient(135deg, #0c0c1d 0%, #1a1a3e 50%, #0d0d2b 100%);
+  background: var(--lesson-background);
   color: #fff;
   padding: 20px;
 }
@@ -824,7 +824,7 @@ export default {
 }
 
 .digit-recognizer:not(.dark-mode) {
-  background: linear-gradient(135deg, #f0f4ff 0%, #e8eeff 50%, #f5f0ff 100%);
+  background: var(--lesson-background);
   color: #1a1a2e;
 }
 

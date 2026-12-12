@@ -654,7 +654,7 @@ export default {
 <style scoped>
 .feedback-page {
   min-height: 100vh;
-  background: linear-gradient(135deg, #0c0c1d 0%, #1a1a3e 50%, #0d0d2b 100%);
+  background: var(--lesson-background);
   padding: 20px;
   color: #fff;
 }
@@ -1790,7 +1790,7 @@ export default {
 }
 
 .feedback-page:not(.dark-mode) {
-  background: linear-gradient(135deg, #f0f4ff 0%, #e8eeff 50%, #f5f0ff 100%);
+  background: var(--lesson-background);
   color: #1a1a2e;
 }
 

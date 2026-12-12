@@ -278,7 +278,7 @@ export default {
 <style scoped>
 .knowledge-detail {
   min-height: 100vh;
-  background: linear-gradient(135deg, #0c0c1d 0%, #1a1a3e 50%, #0d0d2b 100%);
+  background: var(--lesson-background);
   color: #fff;
 }
 
@@ -685,7 +685,7 @@ export default {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, #0c0c1d 0%, #1a1a3e 50%, #0d0d2b 100%);
+  background: var(--lesson-background);
 }
 
 .not-found-content {
@@ -744,7 +744,7 @@ export default {
 }
 
 .knowledge-detail:not(.dark-mode) {
-  background: linear-gradient(135deg, #f0f4ff 0%, #e8eeff 50%, #f5f0ff 100%);
+  background: var(--lesson-background);
   color: #1a1a2e;
 }
 
@@ -852,7 +852,7 @@ export default {
 }
 
 .not-found:not(.dark-mode) {
-  background: linear-gradient(135deg, #f0f4ff 0%, #e8eeff 50%, #f5f0ff 100%);
+  background: var(--lesson-background);
 }
 
 .not-found:not(.dark-mode) .not-found-content {

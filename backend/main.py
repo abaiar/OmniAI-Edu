@@ -27,6 +27,11 @@ from dataclasses import dataclass, field
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).resolve().with_name(".env"))
+
+
 @dataclass
 class ServiceConfig:
     """服务配置类"""
