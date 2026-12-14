@@ -6,3 +6,7 @@ __pycache__/
 *_debug_codes.log
 backend/API_management/theme_state.json
 backend/OpenMAIC/.next/
+.workbuddy/
+logs/
+*.miora
+frontend/node_modules/.vite/
