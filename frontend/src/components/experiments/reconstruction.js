@@ -1,33 +1,88 @@
-const boxes = [
-  { min: [-1.7, -.16, -1.28], max: [1.7, 0, 1.28], color: [.38, .49, .68] },
-  { min: [-1.15, 0, -.43], max: [-.4, .82, .48], color: [.99, .64, .29] },
-  { min: [-.38, 0, -.67], max: [.49, 1.56, .23], color: [.36, .86, .74] },
-  { min: [.58, 0, -.54], max: [1.24, 1.03, .36], color: [.67, .54, .98] },
-  { min: [-.13, 0, .46], max: [.55, .49, .99], color: [.38, .64, .98] },
-  { min: [-.19, 1.56, -.42], max: [.33, 1.73, .0], color: [.72, .97, .88] }
-]
-
-export const captureAngles = [-12, 43, 99, 154, 210, 266, 316]
-export const frameWidth = 192
-export const frameHeight = 132
-const captureFocal = 175
+// 三维场景重建教学实现：
+// 场景为程序化生成的教学几何（非真实采集数据集）；
+// 针孔相机投影、深度反投影、点云融合为真实公式计算；
+// 相机轨迹为预设路径，2D 高斯溅射以椭圆动画示意。
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 const subtract = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-const normalize = vector => {
-  const length = Math.hypot(...vector)
-  return vector.map(value => value / length)
+const normalize = v => {
+  const len = Math.hypot(...v) || 1
+  return v.map(value => value / len)
 }
 
-export function makeCamera(angle, elevation, radius = 5.1) {
+const palette = {
+  floor: [.38, .49, .68],
+  wall: [.55, .62, .76],
+  desk: [.92, .63, .32],
+  board: [.32, .82, .7],
+  cabinet: [.63, .52, .94],
+  window: [.42, .68, .98],
+  tree: [.36, .8, .55],
+  building: [.72, .72, .82]
+}
+
+// 三个教学场景：教室、实验室、校园建筑
+export const SCENES = {
+  classroom: {
+    label: '教室',
+    target: [0, .75, 0],
+    radius: 6.2,
+    boxes: [
+      { min: [-2.1, -.15, -1.8], max: [2.1, 0, 1.8], color: palette.floor },
+      { min: [-2.1, 0, -1.8], max: [-2.05, 2.1, 1.8], color: palette.wall },
+      { min: [-2.1, 0, -1.8], max: [2.1, 2.1, -1.75], color: palette.wall },
+      { min: [-1.6, 1.2, -1.72], max: [1.6, 1.95, -1.68], color: palette.board },
+      { min: [-1.5, 0, -.3], max: [-.75, .78, .35], color: palette.desk },
+      { min: [.1, 0, -.3], max: [.85, .78, .35], color: palette.desk },
+      { min: [-1.5, 0, .95], max: [-.75, .78, 1.6], color: palette.desk },
+      { min: [1.25, 0, -.4], max: [1.85, 1.5, .3], color: palette.cabinet }
+    ]
+  },
+  laboratory: {
+    label: '实验室',
+    target: [0, .8, 0],
+    radius: 6.4,
+    boxes: [
+      { min: [-2.2, -.15, -1.9], max: [2.2, 0, 1.9], color: palette.floor },
+      { min: [-2.2, 0, -1.9], max: [2.2, 2.2, -1.85], color: palette.wall },
+      { min: [-1.9, 0, -1.2], max: [-.5, 1.0, -.3], color: palette.cabinet },
+      { min: [.5, 0, -1.2], max: [1.9, .95, -.3], color: palette.cabinet },
+      { min: [-1.8, .95, -1.18], max: [-.6, 1.75, -1.12], color: palette.window },
+      { min: [-1.3, 0, .45], max: [1.3, .82, 1.25], color: palette.desk },
+      { min: [-.7, .82, .6], max: [.15, 1.35, 1.0], color: palette.board },
+      { min: [.4, .82, .6], max: [1.1, 1.2, 1.0], color: palette.desk }
+    ]
+  },
+  campus: {
+    label: '校园建筑',
+    target: [0, 1.05, 0],
+    radius: 8.2,
+    boxes: [
+      { min: [-3, -.15, -2.6], max: [3, 0, 2.6], color: palette.floor },
+      { min: [-1.8, 0, -.9], max: [1.8, 2.6, .9], color: palette.building },
+      { min: [-2.1, 0, -.9], max: [-1.8, .5, .9], color: palette.building },
+      { min: [-.75, 0, -1.12], max: [.75, 1.4, -1.08], color: palette.window },
+      { min: [-.6, 0, -1.08], max: [.6, 1.3, .1], color: palette.window },
+      { min: [-2.6, 0, 1.3], max: [-1.9, 1.5, 2.0], color: palette.tree },
+      { min: [2.0, 0, 1.2], max: [2.8, 1.7, 2.1], color: palette.tree },
+      { min: [2.2, 0, -2.0], max: [2.7, 1.1, -1.5], color: palette.cabinet }
+    ]
+  }
+}
+
+export const captureAngles = [-18, 32, 84, 138, 192, 246, 300, 344]
+export const frameWidth = 208
+export const frameHeight = 140
+const captureFocal = 182
+
+export function makeCamera(angle, elevation, radius = 5.8, target = [0, .7, 0]) {
   const radians = angle * Math.PI / 180
   const inclination = elevation * Math.PI / 180
-  const target = [0, .6, 0]
   const position = [
-    radius * Math.cos(inclination) * Math.sin(radians),
+    target[0] + radius * Math.cos(inclination) * Math.sin(radians),
     target[1] + radius * Math.sin(inclination),
-    radius * Math.cos(inclination) * Math.cos(radians)
+    target[2] + radius * Math.cos(inclination) * Math.cos(radians)
   ]
   const forward = normalize(subtract(target, position))
   const right = normalize(cross(forward, [0, 1, 0]))
@@ -38,6 +93,7 @@ export function makeCamera(angle, elevation, radius = 5.1) {
 export function project(camera, point, width, height, focal) {
   const offset = subtract(point, camera.position)
   const depth = dot(offset, camera.forward)
+  if (depth <= 0.05) return [width / 2, height / 2, 0.05]
   return [width / 2 + focal * dot(offset, camera.right) / depth, height / 2 - focal * dot(offset, camera.up) / depth, depth]
 }
 
@@ -59,25 +115,22 @@ function intersectBox(origin, direction, box) {
     const a = (box.min[dim] - origin[dim]) / direction[dim]
     const b = (box.max[dim] - origin[dim]) / direction[dim]
     const start = Math.min(a, b)
-    if (start > near) {
-      near = start
-      face = dim
-    }
+    if (start > near) { near = start; face = dim }
     far = Math.min(far, Math.max(a, b))
     if (far < near) return null
   }
   return { depth: near, face, sign: Math.sign(-direction[face]) }
 }
 
-// An RGB-D frame stores only the visible surface color and depth for each pixel.
-export function captureFrame(angle) {
-  const camera = makeCamera(angle, 20)
+export function captureFrame(angle, sceneKey) {
+  const scene = SCENES[sceneKey] || SCENES.classroom
+  const camera = makeCamera(angle, 20, scene.radius, scene.target)
   const pixels = []
   for (let v = 0; v < frameHeight; v++) {
     for (let u = 0; u < frameWidth; u++) {
       const direction = ray(camera, u, v)
       let closest
-      for (const box of boxes) {
+      for (const box of scene.boxes) {
         const hit = intersectBox(camera.position, direction, box)
         if (hit && (!closest || hit.depth < closest.depth)) closest = { ...hit, color: box.color }
       }
@@ -94,10 +147,30 @@ export function mergeFrame(points, { camera, pixels }) {
   const merged = new Map(points)
   for (const { u, v, depth, color, face } of pixels) {
     const direction = ray(camera, u, v)
-    // Back-project the pixel at its measured depth using the known camera pose.
     const position = camera.position.map((value, dim) => value + depth * direction[dim])
-    const key = position.map(value => Math.round(value / .045)).join(',')
+    const key = position.map(value => Math.round(value / .05)).join(',')
     if (!merged.has(key)) merged.set(key, { position, color: `rgb(${color.join(',')})`, face })
   }
   return merged
+}
+
+// 估计场景覆盖度：当前点云覆盖的空间网格占完整重建覆盖网格的比例
+export function coverageOf(points, sceneKey) {
+  const scene = SCENES[sceneKey] || SCENES.classroom
+  const xs = scene.boxes.flatMap(b => [b.min[0], b.max[0]])
+  const zs = scene.boxes.flatMap(b => [b.min[2], b.max[2]])
+  const spanX = Math.max(...xs) - Math.min(...xs) || 1
+  const spanZ = Math.max(...zs) - Math.min(...zs) || 1
+  const bins = new Set()
+  for (const { position } of points.values()) {
+    const bx = Math.floor((position[0] - Math.min(...xs)) / spanX * 10)
+    const bz = Math.floor((position[2] - Math.min(...zs)) / spanZ * 10)
+    bins.add(`${bx},${bz}`)
+  }
+  return bins.size
+}
+
+export function coveragePercent(currentBins, fullBins) {
+  if (!fullBins) return 0
+  return Math.min(100, Math.round(currentBins / fullBins * 100))
 }

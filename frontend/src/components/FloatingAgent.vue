@@ -126,6 +126,7 @@ import { useUserStore } from '../store/user'
 import { Marked } from 'marked'
 import hljs from 'highlight.js'
 import katex from 'katex'
+import { on as busOn } from './experiments/labBus'
 
 const MAX_HISTORY = 50
 
@@ -241,9 +242,19 @@ export default {
   },
   mounted() {
     this.loadHistory()
+    // 实验工作台「交给师小助深入讲解」：带实验上下文打开对话并自动提问
+    this._offLabAsk = busOn('agent:ask', ({ question, context } = {}) => {
+      if (!question) return
+      const message = context ? `${question}\n\n【实验上下文】${context}` : question
+      this.isOpen = true
+      this.$nextTick(() => {
+        this.sendSuggestion(message)
+      })
+    })
   },
   beforeUnmount() {
     if (this.abortController) this.abortController.abort()
+    if (this._offLabAsk) this._offLabAsk()
   },
   methods: {
     togglePanel() {
